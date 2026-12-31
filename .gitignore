@@ -1,0 +1,13 @@
+# Virtual environment & cache
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Streamlit secrets (JANGAN upload API key ke GitHub!)
+.streamlit/secrets.toml
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log

@@ -6,6 +6,7 @@ Dashboard Analisis, Evaluasi Model & Simulasi Prediksi Berbasis Linear Regressio
 
 from datetime import datetime
 import io
+import os
 from pathlib import Path
 
 import joblib
@@ -13,11 +14,31 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
+import requests
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.linear_model import Ridge
 import streamlit as st
 
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_FILE = BASE_DIR / "model_minyak_lr.joblib"
 CSV_FILE = BASE_DIR / "data_minyak.csv"
+
+EIA_API_URL = "https://api.eia.gov/v2/petroleum/pri/spt/data/"
+EIA_REGISTER_URL = "https://www.eia.gov/opendata/register.php"
+NAMA_BULAN_ID = {
+    1: "Januari",
+    2: "Februari",
+    3: "Maret",
+    4: "April",
+    5: "Mei",
+    6: "Juni",
+    7: "Juli",
+    8: "Agustus",
+    9: "September",
+    10: "Oktober",
+    11: "November",
+    12: "Desember",
+}
 
 st.set_page_config(
     page_title="OilPriceID 2026 | Prediksi Harga Minyak Mentah",
@@ -266,10 +287,54 @@ def inject_custom_css(theme: str = "Dark") -> None:
         div.stButton > button:hover, div.stDownloadButton > button:hover {{
             border-color: #38bdf8 !important;
         }}
-        div.stButton > button[kind="primary"] {{
+        div.stButton > button[kind="primary"],
+        div.stButton > button[kind="primary"] p {{
             background: linear-gradient(90deg, #f59e0b, #d97706) !important;
             color: #070d1a !important;
             border: none !important;
+        }}
+        div.stButton > button[kind="primary"] p {{
+            background: transparent !important;
+        }}
+
+        /* Perbaikan kontras teks pada alert (st.success / info / warning / error) */
+        div[data-testid="stAlert"] > div,
+        div[data-testid="stAlert"] div[role="alert"] {{
+            background: {("rgba(15, 23, 42, 0.92)" if is_dark else "#f8fafc")} !important;
+            border: 1px solid {("rgba(148, 163, 184, 0.28)" if is_dark else "#cbd5e1")} !important;
+            border-radius: 12px !important;
+        }}
+        div[data-testid="stAlert"]:has([data-testid="stAlertContentSuccess"]) > div {{
+            background: {("rgba(6, 78, 59, 0.42)" if is_dark else "#ecfdf5")} !important;
+            border-color: {("rgba(16, 185, 129, 0.55)" if is_dark else "#6ee7b7")} !important;
+        }}
+        div[data-testid="stAlert"]:has([data-testid="stAlertContentInfo"]) > div {{
+            background: {("rgba(12, 74, 110, 0.42)" if is_dark else "#eff6ff")} !important;
+            border-color: {("rgba(56, 189, 248, 0.55)" if is_dark else "#93c5fd")} !important;
+        }}
+        div[data-testid="stAlert"]:has([data-testid="stAlertContentWarning"]) > div {{
+            background: {("rgba(120, 53, 15, 0.42)" if is_dark else "#fffbeb")} !important;
+            border-color: {("rgba(245, 158, 11, 0.6)" if is_dark else "#fcd34d")} !important;
+        }}
+        div[data-testid="stAlert"]:has([data-testid="stAlertContentError"]) > div {{
+            background: {("rgba(127, 29, 29, 0.42)" if is_dark else "#fef2f2")} !important;
+            border-color: {("rgba(244, 63, 94, 0.55)" if is_dark else "#fca5a5")} !important;
+        }}
+        div[data-testid="stAlert"] p,
+        div[data-testid="stAlert"] li,
+        div[data-testid="stAlert"] span,
+        div[data-testid="stAlert"] strong {{
+            color: {("#f8fafc" if is_dark else "#0f172a")} !important;
+        }}
+        div[data-testid="stAlert"] code {{
+            background: {("rgba(255, 255, 255, 0.14)" if is_dark else "rgba(15, 23, 42, 0.08)")} !important;
+            color: {("#fde68a" if is_dark else "#0f172a")} !important;
+            border-radius: 4px;
+            padding: 0.08rem 0.32rem;
+        }}
+        div[data-testid="stAlert"] a {{
+            color: {("#38bdf8" if is_dark else "#1d4ed8")} !important;
+            text-decoration: underline;
         }}
 
         /* Sidebar */
@@ -399,9 +464,223 @@ def format_equation(target: str, intercept: float, coefficients: dict) -> str:
 
 @st.cache_resource
 def load_artifact():
-    if not MODEL_FILE.exists():
-        return None
-    return joblib.load(MODEL_FILE)
+    """Muat model joblib; jika hilang atau gagal karena beda versi sklearn di cloud, latih ulang otomatis."""
+    retrained = False
+    artifact = None
+    if MODEL_FILE.exists():
+        try:
+            artifact = joblib.load(MODEL_FILE)
+        except Exception:
+            artifact = None
+
+    if artifact is None:
+        excel_path = BASE_DIR / "Ringkasan_Bulanan_Minyak_2026.xlsx"
+        if excel_path.exists():
+            import train_and_evaluate
+
+            train_and_evaluate.main()
+            artifact = joblib.load(MODEL_FILE)
+            retrained = True
+
+    if artifact is not None and isinstance(artifact, dict):
+        artifact.setdefault("metadata", {})
+        artifact["metadata"]["auto_retrained"] = retrained
+    return artifact
+
+
+def compute_regression_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
+    """Hitung MAE, RMSE, R², dan MAPE (%) untuk evaluasi model & baseline."""
+    y_true = np.asarray(y_true, dtype=float)
+    y_pred = np.asarray(y_pred, dtype=float)
+    err = y_true - y_pred
+    mae = float(np.mean(np.abs(err)))
+    rmse = float(np.sqrt(np.mean(err ** 2)))
+    ss_res = float(np.sum(err ** 2))
+    ss_tot = float(np.sum((y_true - np.mean(y_true)) ** 2))
+    r2 = float(1.0 - ss_res / ss_tot) if ss_tot > 0 else float("nan")
+    nz = y_true != 0
+    mape = float(np.mean(np.abs(err[nz] / y_true[nz])) * 100.0) if np.any(nz) else float("nan")
+    return {"MAE": mae, "RMSE": rmse, "R2": r2, "MAPE": mape}
+
+
+def compute_naive_baseline(y_train: list, y_test: list) -> tuple[np.ndarray, dict]:
+    """Naive Last-Value Baseline: prediksi t = nilai aktual t-1 (untuk t=0 memakai akhir data latih)."""
+    y_tr = np.asarray(y_train, dtype=float)
+    y_te = np.asarray(y_test, dtype=float)
+    y_naive = np.empty_like(y_te)
+    y_naive[0] = y_tr[-1]
+    if len(y_te) > 1:
+        y_naive[1:] = y_te[:-1]
+    return y_naive, compute_regression_metrics(y_te, y_naive)
+
+
+def get_eia_api_key() -> tuple[str, str]:
+    """Ambil EIA API Key dari input sidebar, Streamlit Secrets, atau environment variable."""
+    manual_key = str(st.session_state.get("eia_api_key_input", "")).strip()
+    if manual_key:
+        return manual_key, "Sidebar Input"
+
+    try:
+        secret_key = str(st.secrets.get("EIA_API_KEY", "")).strip()
+        if secret_key and secret_key != "ISI_API_KEY_EIA_ANDA_DI_SINI":
+            return secret_key, "Streamlit Secrets"
+    except Exception:
+        pass
+
+    env_key = os.environ.get("EIA_API_KEY", "").strip()
+    if env_key:
+        return env_key, "Environment Variable"
+
+    return "", ""
+
+
+@st.cache_data(ttl=3600, show_spinner="Mengambil data resmi dari EIA Open Data API v2...")
+def fetch_eia_spot_prices(api_key: str, frequency: str = "daily", length: int = 400) -> pd.DataFrame:
+    """Ambil harga spot resmi Europe Brent (RBRTE) & WTI (RWTC) dari EIA API v2."""
+    clean_key = api_key.strip()
+    if clean_key.lower().startswith(("http://", "https://")) or "verify.php" in clean_key.lower():
+        raise ValueError(
+            "Yang dimasukkan di `EIA_API_KEY` adalah **link aktivasi/URL**, bukan kode API Key. "
+            "Buka link aktivasi tersebut di browser terlebih dahulu, lalu salin hanya **kode API Key** "
+            "(deretan huruf & angka ±40 karakter, tanpa `https://`) ke `.streamlit/secrets.toml`."
+        )
+
+    params = [
+        ("api_key", clean_key),
+        ("frequency", frequency),
+        ("data[0]", "value"),
+        ("facets[series][]", "RBRTE"),
+        ("facets[series][]", "RWTC"),
+        ("sort[0][column]", "period"),
+        ("sort[0][direction]", "desc"),
+        ("length", str(length)),
+    ]
+    try:
+        resp = requests.get(EIA_API_URL, params=params, timeout=15)
+        if resp.status_code == 403:
+            raise ValueError(
+                "Akses ditolak (HTTP 403 Forbidden). Pastikan API Key EIA sudah benar "
+                "dan akun sudah diaktifkan melalui link verifikasi di email Anda."
+            )
+        resp.raise_for_status()
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else "?"
+        raise RuntimeError(f"HTTP {status} saat menghubungi EIA API (API Key disembunyikan).") from None
+    except requests.RequestException:
+        raise RuntimeError("Tidak dapat terhubung ke server api.eia.gov. Periksa koneksi internet Anda.") from None
+
+    payload = resp.json()
+
+    if "error" in payload:
+        raise ValueError(str(payload["error"]))
+
+    rows = payload.get("response", {}).get("data", [])
+    if not rows:
+        raise ValueError("Respons API EIA kosong (tidak ada baris data yang dikembalikan).")
+
+    df = pd.DataFrame(rows)
+    df["value"] = pd.to_numeric(df["value"], errors="coerce")
+    df_pivot = (
+        df.pivot_table(index="period", columns="series", values="value", aggfunc="mean")
+        .reset_index()
+        .rename(columns={"period": "Tanggal", "RBRTE": "Brent", "RWTC": "WTI"})
+    )
+    for col in ["Brent", "WTI"]:
+        if col not in df_pivot.columns:
+            df_pivot[col] = np.nan
+
+    df_pivot["Tanggal"] = pd.to_datetime(df_pivot["Tanggal"], errors="coerce")
+    df_pivot = df_pivot.dropna(subset=["Tanggal"]).sort_values("Tanggal").reset_index(drop=True)
+    return df_pivot[["Tanggal", "WTI", "Brent"]]
+
+
+def summarize_eia_for_prediction(df_daily: pd.DataFrame, models: dict) -> dict:
+    """Hitung ringkasan EIA terbaru + nowcast Dated Brent, ICP, dan Brent harian."""
+    df = df_daily.copy().sort_values("Tanggal").reset_index(drop=True)
+    valid_brent = df.dropna(subset=["Brent"])
+    valid_wti = df.dropna(subset=["WTI"])
+    if valid_brent.empty or valid_wti.empty:
+        raise ValueError("Data Brent atau WTI tidak memiliki nilai numerik yang valid.")
+
+    last_brent_row = valid_brent.iloc[-1]
+    prev_brent_row = valid_brent.iloc[-2] if len(valid_brent) >= 2 else last_brent_row
+    last_wti_row = valid_wti.iloc[-1]
+    prev_wti_row = valid_wti.iloc[-2] if len(valid_wti) >= 2 else last_wti_row
+
+    # Agregasi bulan terbaru yang tersedia pada data harian
+    df["TahunBulan"] = df["Tanggal"].dt.to_period("M")
+    latest_period = df["TahunBulan"].max()
+    cur_month_df = df[df["TahunBulan"] == latest_period]
+    month_label = f"{NAMA_BULAN_ID[int(latest_period.month)]} {int(latest_period.year)}"
+
+    brent_avg = float(cur_month_df["Brent"].mean()) if cur_month_df["Brent"].notna().any() else float(last_brent_row["Brent"])
+    wti_avg = float(cur_month_df["WTI"].mean()) if cur_month_df["WTI"].notna().any() else float(last_wti_row["WTI"])
+    days_brent = int(cur_month_df["Brent"].notna().sum())
+    days_wti = int(cur_month_df["WTI"].notna().sum())
+
+    pred_db_c = float(models["model_c"]["model"].predict(np.array([[brent_avg]]))[0])
+    pred_icp_b = float(models["model_b"]["model"].predict(np.array([[brent_avg, wti_avg]]))[0])
+    pred_icp_ca = float(models["model_a"]["model"].predict(np.array([[pred_db_c]]))[0])
+
+    # Prediksi harian Model D menggunakan Brent terbaru sebagai lag dan WTI terbaru
+    pred_brent_next = float(
+        models["model_d"]["model"].predict(np.array([[float(last_brent_row["Brent"]), float(last_wti_row["WTI"])]]))[0]
+    )
+
+    # Ringkasan bulanan historis dari data harian yang ditarik
+    monthly_agg = (
+        df.groupby("TahunBulan", as_index=False)
+        .agg(
+            EIA_Brent_Avg=("Brent", "mean"),
+            EIA_WTI_Avg=("WTI", "mean"),
+            Hari_Brent=("Brent", "count"),
+            Hari_WTI=("WTI", "count"),
+        )
+        .sort_values("TahunBulan")
+        .reset_index(drop=True)
+    )
+    monthly_agg["Periode"] = monthly_agg["TahunBulan"].apply(
+        lambda p: f"{NAMA_BULAN_ID[int(p.month)]} {int(p.year)}"
+    )
+    monthly_agg["Prediksi_Dated_Brent"] = np.where(
+        monthly_agg["EIA_Brent_Avg"].notna(),
+        np.round(models["model_c"]["model"].predict(monthly_agg["EIA_Brent_Avg"].fillna(0).to_numpy().reshape(-1, 1)), 2),
+        np.nan,
+    )
+    monthly_agg["Prediksi_ICP"] = np.where(
+        monthly_agg["EIA_Brent_Avg"].notna() & monthly_agg["EIA_WTI_Avg"].notna(),
+        np.round(
+            models["model_b"]["model"].predict(
+                np.column_stack([monthly_agg["EIA_Brent_Avg"].fillna(0), monthly_agg["EIA_WTI_Avg"].fillna(0)])
+            ),
+            2,
+        ),
+        np.nan,
+    )
+    monthly_agg["EIA_Brent_Avg"] = monthly_agg["EIA_Brent_Avg"].round(2)
+    monthly_agg["EIA_WTI_Avg"] = monthly_agg["EIA_WTI_Avg"].round(2)
+    monthly_out = monthly_agg[
+        ["Periode", "EIA_Brent_Avg", "EIA_WTI_Avg", "Prediksi_Dated_Brent", "Prediksi_ICP", "Hari_Brent", "Hari_WTI"]
+    ].copy()
+
+    return {
+        "latest_brent_date": last_brent_row["Tanggal"].strftime("%Y-%m-%d"),
+        "latest_brent": float(last_brent_row["Brent"]),
+        "delta_brent": float(last_brent_row["Brent"] - prev_brent_row["Brent"]),
+        "latest_wti_date": last_wti_row["Tanggal"].strftime("%Y-%m-%d"),
+        "latest_wti": float(last_wti_row["WTI"]),
+        "delta_wti": float(last_wti_row["WTI"] - prev_wti_row["WTI"]),
+        "month_label": month_label,
+        "month_brent_avg": brent_avg,
+        "month_wti_avg": wti_avg,
+        "days_brent": days_brent,
+        "days_wti": days_wti,
+        "pred_dated_brent_c": pred_db_c,
+        "pred_icp_b": pred_icp_b,
+        "pred_icp_ca": pred_icp_ca,
+        "pred_brent_next_d": pred_brent_next,
+        "monthly_table": monthly_out,
+    }
 
 
 def synced_slider_and_input(
@@ -506,14 +785,48 @@ def render_ringkasan(artifact: dict) -> None:
 
     st.markdown("")
 
+    # Filter variabel untuk grafik tren bulanan
+    var_map = {
+        "Dated Brent": ("Dated_Brent", ELECTRIC, "solid", "circle"),
+        "ICP": ("ICP", AMBER, "solid", "square"),
+        "EIA Brent Avg": ("EIA_Brent_Avg", SLATE_MUTED, "dash", "triangle-up"),
+        "EIA WTI Avg": ("EIA_WTI_Avg", EMERALD, "dot", "diamond"),
+    }
+    selected_vars = st.multiselect(
+        "Filter variabel grafik tren bulanan:",
+        list(var_map.keys()),
+        default=list(var_map.keys()),
+    )
+
     fig_line = go.Figure()
     months = monthly_df["Bulan"].tolist()
 
-    fig_line.add_trace(go.Scatter(x=months, y=monthly_df["Dated_Brent"], name="Dated Brent", mode="lines+markers", line=dict(color=ELECTRIC, width=2.8), marker=dict(size=7, color=ELECTRIC)))
-    fig_line.add_trace(go.Scatter(x=months, y=monthly_df["ICP"], name="ICP", mode="lines+markers", line=dict(color=AMBER, width=2.8), marker=dict(size=7, symbol="square", color=AMBER), fill="tozeroy", fillcolor="rgba(245, 158, 11, 0.08)"))
-    fig_line.add_trace(go.Scatter(x=months, y=monthly_df["EIA_Brent_Avg"], name="EIA Brent Avg", mode="lines+markers", line=dict(color=SLATE_MUTED, width=2, dash="dash"), marker=dict(size=6, color=SLATE_MUTED)))
-    fig_line.add_trace(go.Scatter(x=months, y=monthly_df["EIA_WTI_Avg"], name="EIA WTI Avg", mode="lines+markers", line=dict(color=EMERALD, width=1.8, dash="dot"), marker=dict(size=6, symbol="diamond", color=EMERALD)))
-    fig_line.add_trace(go.Scatter(x=["Desember", "Desember"], y=[dec_pred["Dated_Brent_pred_model_c"], dec_pred["ICP_pred_model_b"]], name="Nowcast Des 2026", mode="markers", marker=dict(size=14, symbol="star", color=[ELECTRIC, AMBER_LIGHT], line=dict(color="#ffffff", width=1))))
+    for label_v in selected_vars:
+        col_name, col_hex, dash_style, sym = var_map[label_v]
+        extra_fill = dict(fill="tozeroy", fillcolor="rgba(245, 158, 11, 0.08)") if label_v == "ICP" else {}
+        fig_line.add_trace(
+            go.Scatter(
+                x=months,
+                y=monthly_df[col_name],
+                name=label_v,
+                mode="lines+markers",
+                line=dict(color=col_hex, width=2.8 if label_v in ("Dated Brent", "ICP") else 2.0, dash=dash_style),
+                marker=dict(size=7 if label_v in ("Dated Brent", "ICP") else 6, symbol=sym, color=col_hex),
+                hovertemplate=f"<b>{label_v}</b>: $%{{y:.2f}}/barel<extra></extra>",
+                **extra_fill,
+            )
+        )
+    fig_line.add_trace(
+        go.Scatter(
+            x=["Desember", "Desember"],
+            y=[dec_pred["Dated_Brent_pred_model_c"], dec_pred["ICP_pred_model_b"]],
+            name="Nowcast Des 2026",
+            mode="markers",
+            marker=dict(size=14, symbol="star", color=[ELECTRIC, AMBER_LIGHT], line=dict(color="#ffffff", width=1)),
+            text=["Pred. Dated Brent (Model C)", "Pred. ICP (Model B)"],
+            hovertemplate="<b>%{text}</b>: $%{y:.2f}/barel<extra></extra>",
+        )
+    )
 
     style_plotly_layout(fig_line, title="Tren Harga Bulanan 2026 & Nowcast Desember", yaxis_title="Harga (USD / Barel)", height=430)
     fig_line.update_xaxes(categoryorder="array", categoryarray=months)
@@ -539,6 +852,52 @@ def render_ringkasan(artifact: dict) -> None:
         fig_daily.update_xaxes(type="date", rangeslider=dict(visible=True, thickness=0.07))
         st.plotly_chart(fig_daily, width="stretch")
 
+    # Statistik Ringkasan Deskriptif & Metadata Dataset
+    st.subheader("Statistik Ringkasan Deskriptif (USD / Barel)")
+    stat_cols = ["Dated_Brent", "ICP", "Selisih", "EIA_Brent_Avg", "EIA_WTI_Avg"]
+    stat_rows = []
+    for col in stat_cols:
+        s = monthly_df[col].dropna()
+        stat_rows.append(
+            {
+                "Variabel": col,
+                "Jumlah Data": int(s.count()),
+                "Missing": int(monthly_df[col].isna().sum()),
+                "Mean (Rata-rata)": float(s.mean()),
+                "Median": float(s.median()),
+                "Min": float(s.min()),
+                "Max": float(s.max()),
+                "Std Dev": float(s.std(ddof=1)) if len(s) > 1 else 0.0,
+            }
+        )
+    st.dataframe(
+        pd.DataFrame(stat_rows).style.format(
+            {
+                "Mean (Rata-rata)": "${:.2f}",
+                "Median": "${:.2f}",
+                "Min": "${:.2f}",
+                "Max": "${:.2f}",
+                "Std Dev": "${:.2f}",
+            }
+        ),
+        hide_index=True,
+        width="stretch",
+    )
+
+    with st.expander("Metadata Dataset Resmi 2026"):
+        meta = artifact.get("metadata", {})
+        missing_daily_wti = int(daily_df["WTI"].isna().sum())
+        missing_daily_brent = int(daily_df["Brent"].isna().sum())
+        st.markdown(
+            f"""
+            - **Unit Observasi Bulanan:** 1 baris = 1 bulan kalender (`{len(monthly_df)}` baris, Januari–Desember 2026).
+            - **Unit Observasi Harian:** 1 baris = 1 hari perdagangan (`{len(daily_df)}` baris mentah, `{len(artifact['daily_lag_data'])}` baris valid siap latih dengan lag `Brent_t-1`).
+            - **Missing Values Bulanan:** `Dated_Brent` & `ICP` pada **Desember 2026** belum rilis resmi Kepmen ESDM (digunakan sebagai kasus *nowcasting*).
+            - **Missing Values Harian EIA:** `WTI` = `{missing_daily_wti}` hari, `Brent` = `{missing_daily_brent}` hari (hari libur bursa AS/Eropa).
+            - **Sumber File:** `{meta.get('source_file', 'Ringkasan_Bulanan_Minyak_2026.xlsx')}` | **Model Dilatih:** `{meta.get('created_at', '-')}`.
+            """
+        )
+
     st.subheader("Tabel Data Bulanan 2026 (`data_minyak.csv`)")
     st.dataframe(monthly_df, hide_index=True, width="stretch")
     if CSV_FILE.exists():
@@ -547,15 +906,51 @@ def render_ringkasan(artifact: dict) -> None:
 
 def render_evaluasi(artifact: dict) -> None:
     models = artifact["models"]
-    st.subheader("Evaluasi & Perbandingan 4 Model Linear Regression")
-    st.caption("Validasi menggunakan **split kronologis 80% Train / 20% Test** tanpa pengacakan.")
+    st.subheader("Evaluasi & Perbandingan 4 Model Linear Regression vs Naive Baseline")
+    st.caption(
+        "Validasi menggunakan **split kronologis 80% Train / 20% Test** tanpa pengacakan, "
+        "dibandingkan langsung melawan **Naive Last-Value Baseline** (`ŷₜ = yₜ₋₁`) pada data uji yang sama."
+    )
 
     rows = []
     for key in ["model_a", "model_b", "model_c", "model_d"]:
         m = models[key]
         mt = m["metrics_test"]
-        rows.append({"Model": m["name"], "Granularitas": m["granularity"], "Split": f"{m['n_train']} / {m['n_test']}", "Periode Uji": m["test_period"], "MAE (USD)": mt["MAE"], "RMSE (USD)": mt["RMSE"], "R²": mt["R2"], "MAPE (%)": mt["MAPE"]})
-    st.dataframe(pd.DataFrame(rows).style.format({"MAE (USD)": "${:.4f}", "RMSE (USD)": "${:.4f}", "R²": "{:.4f}", "MAPE (%)": "{:.2f}%"}), hide_index=True, width="stretch")
+        _, nb = compute_naive_baseline(m["y_train_actual"], m["y_test_actual"])
+        delta_rmse = mt["RMSE"] - nb["RMSE"]
+        status = "✅ Unggul" if delta_rmse < 0 else "⚠️ Kalah dari Naive"
+        rows.append(
+            {
+                "Model": m["name"],
+                "Granularitas": m["granularity"],
+                "Split": f"{m['n_train']} / {m['n_test']}",
+                "Periode Uji": m["test_period"],
+                "MAE (LR)": mt["MAE"],
+                "RMSE (LR)": mt["RMSE"],
+                "R² (LR)": mt["R2"],
+                "MAPE (LR)": mt["MAPE"],
+                "RMSE (Naive)": nb["RMSE"],
+                "MAPE (Naive)": nb["MAPE"],
+                "Δ RMSE": delta_rmse,
+                "Status vs Naive": status,
+            }
+        )
+    st.dataframe(
+        pd.DataFrame(rows).style.format(
+            {
+                "MAE (LR)": "${:.4f}",
+                "RMSE (LR)": "${:.4f}",
+                "R² (LR)": "{:.4f}",
+                "MAPE (LR)": "{:.2f}%",
+                "RMSE (Naive)": "${:.4f}",
+                "MAPE (Naive)": "{:.2f}%",
+                "Δ RMSE": "{:+.4f}",
+            }
+        ),
+        hide_index=True,
+        width="stretch",
+    )
+    st.caption("`Δ RMSE` negatif berarti error **Linear Regression lebih kecil** daripada Naive Last-Value Baseline.")
 
     short_names = ["A: ICP~DB", "B: ICP~EIA", "C: DB~EIA", "D: Harian"]
     bar_palette = [ELECTRIC, AMBER, EMERALD, SLATE_MUTED]
@@ -578,21 +973,149 @@ def render_evaluasi(artifact: dict) -> None:
     st.divider()
     model_options = {f"{models[k]['name']} ({models[k]['granularity']})": k for k in ["model_a", "model_b", "model_c", "model_d"]}
     m = models[model_options[st.selectbox("Pilih model untuk dianalisis:", list(model_options.keys()))]]
+    y_naive, nb_metrics = compute_naive_baseline(m["y_train_actual"], m["y_test_actual"])
+
     st.markdown(f"<div class='eq-box'>ŷ &nbsp;|&nbsp; {format_equation(m['target'], m['intercept'], m['coefficients'])}</div>", unsafe_allow_html=True)
 
     mc1, mc2, mc3, mc4 = st.columns(4)
-    mc1.metric("MAE (Test)", f"${m['metrics_test']['MAE']:.4f}")
-    mc2.metric("RMSE (Test)", f"${m['metrics_test']['RMSE']:.4f}")
-    mc3.metric("R² (Test)", f"{m['metrics_test']['R2']:.4f}")
-    mc4.metric("MAPE (Test)", f"{m['metrics_test']['MAPE']:.2f}%")
+    mc1.metric("MAE (Test)", f"${m['metrics_test']['MAE']:.4f}", f"{m['metrics_test']['MAE'] - nb_metrics['MAE']:+.4f} vs Naive", delta_color="inverse")
+    mc2.metric("RMSE (Test)", f"${m['metrics_test']['RMSE']:.4f}", f"{m['metrics_test']['RMSE'] - nb_metrics['RMSE']:+.4f} vs Naive", delta_color="inverse")
+    mc3.metric("R² (Test)", f"{m['metrics_test']['R2']:.4f}", f"Naive: {nb_metrics['R2']:.4f}", delta_color="off")
+    mc4.metric("MAPE (Test)", f"{m['metrics_test']['MAPE']:.2f}%", f"{m['metrics_test']['MAPE'] - nb_metrics['MAPE']:+.2f}% vs Naive", delta_color="inverse")
 
-    all_labels = m["train_labels"] + m["test_labels"]
-    fig_ts = go.Figure()
-    fig_ts.add_trace(go.Scatter(x=all_labels, y=m["y_train_actual"] + m["y_test_actual"], name="Aktual", mode="lines+markers" if m["granularity"] == "Bulanan" else "lines", line=dict(color=ELECTRIC, width=2.4)))
-    fig_ts.add_trace(go.Scatter(x=all_labels, y=m["y_train_pred"] + m["y_test_pred"], name="Prediksi", mode="lines+markers" if m["granularity"] == "Bulanan" else "lines", line=dict(color=AMBER, width=2.2, dash="dash")))
-    fig_ts.add_vrect(x0=all_labels[m["split_idx"]], x1=all_labels[-1], fillcolor="rgba(245, 158, 11, 0.1)", line_width=0, annotation_text="Area Data Uji (20%)", annotation_font=dict(color=AMBER_LIGHT))
-    style_plotly_layout(fig_ts, title="Aktual vs Prediksi (Kronologis)", yaxis_title="Harga (USD / Barel)", height=400)
-    st.plotly_chart(fig_ts, width="stretch")
+    # Dua grafik berdampingan: Kronologis & Scatter y = x
+    g_left, g_right = st.columns([1.3, 1.0])
+    with g_left:
+        all_labels = m["train_labels"] + m["test_labels"]
+        fig_ts = go.Figure()
+        fig_ts.add_trace(go.Scatter(x=all_labels, y=m["y_train_actual"] + m["y_test_actual"], name="Aktual", mode="lines+markers" if m["granularity"] == "Bulanan" else "lines", line=dict(color=ELECTRIC, width=2.4)))
+        fig_ts.add_trace(go.Scatter(x=all_labels, y=m["y_train_pred"] + m["y_test_pred"], name="Linear Regression", mode="lines+markers" if m["granularity"] == "Bulanan" else "lines", line=dict(color=AMBER, width=2.2, dash="dash")))
+        fig_ts.add_trace(go.Scatter(x=m["test_labels"], y=y_naive.tolist(), name="Naive Baseline", mode="lines+markers" if m["granularity"] == "Bulanan" else "lines", line=dict(color=SLATE_MUTED, width=1.6, dash="dot")))
+        fig_ts.add_vrect(x0=all_labels[m["split_idx"]], x1=all_labels[-1], fillcolor="rgba(245, 158, 11, 0.1)", line_width=0, annotation_text="Area Data Uji (20%)", annotation_font=dict(color=AMBER_LIGHT))
+        style_plotly_layout(fig_ts, title="Aktual vs Prediksi & Naive Baseline", yaxis_title="Harga (USD / Barel)", height=410)
+        st.plotly_chart(fig_ts, width="stretch")
+
+    with g_right:
+        y_act_all = np.array(m["y_train_actual"] + m["y_test_actual"], dtype=float)
+        y_prd_all = np.array(m["y_train_pred"] + m["y_test_pred"], dtype=float)
+        lo = float(min(y_act_all.min(), y_prd_all.min())) - 3.0
+        hi = float(max(y_act_all.max(), y_prd_all.max())) + 3.0
+        slope, intercept_fit = np.polyfit(y_act_all, y_prd_all, 1)
+        x_line = np.array([lo, hi])
+        y_fit_line = slope * x_line + intercept_fit
+
+        fig_sc = go.Figure()
+        fig_sc.add_trace(go.Scatter(x=[lo, hi], y=[lo, hi], name="Garis Ideal (y = x)", mode="lines", line=dict(color=ELECTRIC, width=1.6, dash="dash"), hoverinfo="skip"))
+        fig_sc.add_trace(go.Scatter(x=x_line, y=y_fit_line, name=f"Regresi (slope={slope:.2f})", mode="lines", line=dict(color=EMERALD, width=1.8), hoverinfo="skip"))
+        fig_sc.add_trace(go.Scatter(x=m["y_train_actual"], y=m["y_train_pred"], name="Train (80%)", mode="markers", text=m["train_labels"], marker=dict(size=8 if m["granularity"] == "Bulanan" else 6, color=SLATE_MUTED, opacity=0.75), hovertemplate="<b>Train • %{text}</b><br>Aktual: $%{x:.2f}<br>Prediksi: $%{y:.2f}<extra></extra>"))
+        fig_sc.add_trace(go.Scatter(x=m["y_test_actual"], y=m["y_test_pred"], name="Test (20%)", mode="markers", text=m["test_labels"], marker=dict(size=11 if m["granularity"] == "Bulanan" else 7, color=AMBER, line=dict(color="#ffffff", width=0.9)), hovertemplate="<b>Test • %{text}</b><br>Aktual: $%{x:.2f}<br>Prediksi: $%{y:.2f}<extra></extra>"))
+        style_plotly_layout(fig_sc, title="Scatter Aktual vs Prediksi (y = x)", xaxis_title="Aktual (USD/Barel)", yaxis_title="Prediksi (USD/Barel)", height=410, hovermode="closest")
+        fig_sc.update_xaxes(range=[lo, hi])
+        fig_sc.update_yaxes(range=[lo, hi])
+        st.plotly_chart(fig_sc, width="stretch")
+
+    # Analisis Error Terbesar & Dampak Anggaran
+    st.markdown("### Analisis Kesalahan Prediksi (Error) Terbesar pada Data Uji")
+    vol_barel = st.number_input(
+        "Asumsi volume paparan anggaran (ribu barel) untuk simulasi dampak selisih:",
+        min_value=1,
+        max_value=100000,
+        value=1000,
+        step=100,
+        key="eval_vol_barel",
+    )
+    y_te_act = np.array(m["y_test_actual"], dtype=float)
+    y_te_prd = np.array(m["y_test_pred"], dtype=float)
+    err = y_te_act - y_te_prd
+    abs_err = np.abs(err)
+    ape = (abs_err / y_te_act) * 100.0
+    err_df = pd.DataFrame(
+        {
+            "Periode": m["test_labels"],
+            "Aktual (USD)": y_te_act,
+            "Prediksi LR (USD)": y_te_prd,
+            "Prediksi Naive (USD)": y_naive,
+            "Error (USD/barel)": err,
+            "|Error| (USD)": abs_err,
+            "APE (%)": ape,
+            f"Dampak ({vol_barel:,} rb barel)": abs_err * vol_barel * 1000.0,
+        }
+    ).sort_values("|Error| (USD)", ascending=False)
+
+    top_n = 10 if m["granularity"] == "Harian" else len(err_df)
+    st.dataframe(
+        err_df.head(top_n).style.format(
+            {
+                "Aktual (USD)": "${:.2f}",
+                "Prediksi LR (USD)": "${:.2f}",
+                "Prediksi Naive (USD)": "${:.2f}",
+                "Error (USD/barel)": "{:+.2f}",
+                "|Error| (USD)": "${:.2f}",
+                "APE (%)": "{:.2f}%",
+                f"Dampak ({vol_barel:,} rb barel)": "${:,.0f}",
+            }
+        ),
+        hide_index=True,
+        width="stretch",
+    )
+    worst = err_df.iloc[0]
+    st.info(
+        f"**Error terbesar** terjadi pada **{worst['Periode']}** sebesar **${worst['|Error| (USD)']:.2f}/barel** "
+        f"(APE **{worst['APE (%)']:.2f}%**). Pada asumsi volume **{vol_barel:,} ribu barel**, deviasi ini setara "
+        f"**${worst[f'Dampak ({vol_barel:,} rb barel)']:,.0f}** — menunjukkan pentingnya menggunakan *rentang estimasi* "
+        "(± RMSE) dalam penyusunan anggaran."
+    )
+
+    # Pembanding Multi-Model (Ridge & Random Forest) pada split kronologis yang sama
+    if "X_train" in m and "X_test" in m:
+        st.divider()
+        st.markdown("### Benchmark Tambahan: Linear Regression vs Ridge vs Random Forest vs Naive")
+        st.caption("Seluruh model dilatih dan dievaluasi pada **split kronologis 80:20 yang sama** tanpa pengacakan.")
+        X_tr = np.asarray(m["X_train"], dtype=float)
+        y_tr = np.asarray(m["y_train_actual"], dtype=float)
+        X_te = np.asarray(m["X_test"], dtype=float)
+        y_te = np.asarray(m["y_test_actual"], dtype=float)
+
+        ridge_mod = Ridge(alpha=1.0)
+        ridge_mod.fit(X_tr, y_tr)
+        y_ridge = ridge_mod.predict(X_te)
+        met_ridge = compute_regression_metrics(y_te, y_ridge)
+
+        rf_mod = RandomForestRegressor(n_estimators=200, random_state=42)
+        rf_mod.fit(X_tr, y_tr)
+        y_rf = rf_mod.predict(X_te)
+        met_rf = compute_regression_metrics(y_te, y_rf)
+
+        bench_rows = [
+            {"Algoritma": "Linear Regression (Model Utama)", **m["metrics_test"]},
+            {"Algoritma": "Ridge Regression (alpha=1.0)", **met_ridge},
+            {"Algoritma": "Random Forest (200 trees)", **met_rf},
+            {"Algoritma": "Naive Last-Value Baseline", **nb_metrics},
+        ]
+        bench_df = pd.DataFrame(bench_rows)
+        st.dataframe(
+            bench_df.style.format(
+                {
+                    "MAE": "${:.4f}",
+                    "RMSE": "${:.4f}",
+                    "R2": "{:.4f}",
+                    "MAPE": "{:.2f}%",
+                }
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+        best_algo = bench_df.loc[bench_df["RMSE"].idxmin(), "Algoritma"]
+        best_rmse = float(bench_df["RMSE"].min())
+        st.caption(f"RMSE terendah pada split uji model ini: **{best_algo}** (`${best_rmse:.4f}/barel`).")
+
+        fig_bm = go.Figure()
+        fig_bm.add_trace(go.Scatter(x=m["test_labels"], y=y_te, name="Aktual", mode="lines+markers" if m["granularity"] == "Bulanan" else "lines", line=dict(color=ELECTRIC, width=2.4)))
+        fig_bm.add_trace(go.Scatter(x=m["test_labels"], y=y_te_prd, name="Linear Regression", mode="lines+markers" if m["granularity"] == "Bulanan" else "lines", line=dict(color=AMBER, width=2.1, dash="dash")))
+        fig_bm.add_trace(go.Scatter(x=m["test_labels"], y=y_ridge, name="Ridge", mode="lines+markers" if m["granularity"] == "Bulanan" else "lines", line=dict(color=EMERALD, width=1.9, dash="dot")))
+        fig_bm.add_trace(go.Scatter(x=m["test_labels"], y=y_rf, name="Random Forest", mode="lines+markers" if m["granularity"] == "Bulanan" else "lines", line=dict(color="#a78bfa", width=1.9, dash="dashdot")))
+        style_plotly_layout(fig_bm, title="Perbandingan Prediksi Data Uji Antar Algoritma", yaxis_title="Harga (USD / Barel)", height=380)
+        st.plotly_chart(fig_bm, width="stretch")
 
 
 BULAN_LIST = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"]
@@ -623,6 +1146,11 @@ def render_simulasi(artifact: dict) -> None:
     avg_icp_2026 = float(monthly_complete["ICP"].mean())
 
     st.subheader("Simulasi Prediksi Harga Interaktif (2026–2028)")
+    st.info(
+        "**Catatan Metodologis:** Model dilatih dengan dataset resmi 2026 (Kepmen ESDM & EIA). "
+        "Prediksi **Desember 2026** bersifat *nowcasting*, sedangkan **2027–2028** merupakan "
+        "*scenario-based forecasting* berbasis asumsi input harga acuan."
+    )
     p_col1, p_col2, _ = st.columns([1.1, 0.9, 2.0])
     bulan_target = p_col1.selectbox("Bulan Target", BULAN_LIST, index=0)
     tahun_target = p_col2.selectbox("Tahun Target", TAHUN_LIST, index=1)
@@ -630,6 +1158,43 @@ def render_simulasi(artifact: dict) -> None:
 
     c_ctrl, c_out = st.columns([1.3, 1.0])
     with c_ctrl:
+        api_key, _ = get_eia_api_key()
+        btn_live_col, btn_note_col = st.columns([1.2, 1.8])
+        with btn_live_col:
+            fill_live_clicked = st.button("⚡ Isi dari Data Live EIA", width="stretch", key="btn_fill_live_eia")
+        with btn_note_col:
+            st.caption(
+                "Tarik rata-rata bulan terbaru langsung dari **EIA API v2**."
+                if api_key
+                else "Isi `EIA_API_KEY` di sidebar atau `.streamlit/secrets.toml` untuk mode live."
+            )
+
+        if fill_live_clicked:
+            if not api_key:
+                st.warning(
+                    "API Key EIA belum diatur. Tempel API Key di sidebar (**Integrasi API EIA**) "
+                    "atau tambahkan `EIA_API_KEY` ke `.streamlit/secrets.toml`."
+                )
+            else:
+                try:
+                    df_live = fetch_eia_spot_prices(api_key, frequency="daily", length=200)
+                    live_sum = summarize_eia_for_prediction(df_live, models)
+                    eb_val = round(float(np.clip(live_sum["month_brent_avg"], 40.0, 160.0)), 2)
+                    ew_val = round(float(np.clip(live_sum["month_wti_avg"], 35.0, 150.0)), 2)
+                    db_val = round(float(np.clip(live_sum["pred_dated_brent_c"], 40.0, 160.0)), 2)
+                    st.session_state["sim_eb_slider"] = eb_val
+                    st.session_state["sim_eb_num"] = eb_val
+                    st.session_state["sim_ew_slider"] = ew_val
+                    st.session_state["sim_ew_num"] = ew_val
+                    st.session_state["sim_db_slider"] = db_val
+                    st.session_state["sim_db_num"] = db_val
+                    st.success(
+                        f"Slider diperbarui dari rata-rata **EIA {live_sum['month_label']}**: "
+                        f"Brent **${eb_val:.2f}** & WTI **${ew_val:.2f}**."
+                    )
+                except Exception as exc:
+                    st.error(f"Gagal mengambil data live EIA: {exc}")
+
         eia_brent = synced_slider_and_input("EIA Brent Avg (USD/Barel)", "sim_eb", 40.0, 160.0, round(dec_pred["EIA_Brent_Avg"], 2))
         eia_wti = synced_slider_and_input("EIA WTI Avg (USD/Barel)", "sim_ew", 35.0, 150.0, round(dec_pred["EIA_WTI_Avg"], 2))
         db_input = synced_slider_and_input("Dated Brent Aktual (untuk Model A)", "sim_db", 40.0, 160.0, round(dec_pred["Dated_Brent_pred_model_c"], 2))
@@ -638,23 +1203,193 @@ def render_simulasi(artifact: dict) -> None:
         pred_icp_b = float(models["model_b"]["model"].predict(np.array([[eia_brent, eia_wti]]))[0])
         pred_icp_a = float(models["model_a"]["model"].predict(np.array([[db_input]]))[0])
 
-        if st.button("Hitung Prediksi & Simpan ke Riwayat", type="primary"):
-            st.session_state["riwayat_simulasi"].append({"Periode Target": periode_target, "EIA Brent": round(eia_brent, 2), "EIA WTI": round(eia_wti, 2), "Prediksi Dated Brent": round(pred_db, 2), "Prediksi ICP": round(pred_icp_b, 2), "Waktu": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
-            st.success(f"Prediksi **{periode_target}** tersimpan!")
+        rmse_b = float(models["model_b"]["metrics_test"]["RMSE"])
+        rmse_c = float(models["model_c"]["metrics_test"]["RMSE"])
+
+        if st.button("Hitung Prediksi & Simpan ke Riwayat", type="primary", key="btn_save_simulasi"):
+            st.session_state["riwayat_simulasi"].append(
+                {
+                    "Periode Target": periode_target,
+                    "Metode": "Model C & B (EIA) + Model A",
+                    "Input EIA Brent": round(eia_brent, 2),
+                    "Input EIA WTI": round(eia_wti, 2),
+                    "Input Dated Brent": round(db_input, 2),
+                    "Prediksi Dated Brent": round(pred_db, 2),
+                    "Prediksi ICP": round(pred_icp_b, 2),
+                    "Waktu Simulasi": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                }
+            )
+            st.success(f"Prediksi **{periode_target}** tersimpan ke tabel riwayat!")
 
     with c_out:
         diff_b = pred_icp_b - avg_icp_2026
-        render_pred_card(f"Estimasi ICP (Model B) — {periode_target}", f"${pred_icp_b:.2f}", f"{diff_b:+.2f} vs avg 2026", "up" if diff_b >= 0 else "down", f"Rata-rata ICP 2026: ${avg_icp_2026:.2f}/barel", accent="amber")
+        render_pred_card(
+            f"Hasil Prediksi ICP untuk {periode_target}",
+            f"${pred_icp_b:.2f}",
+            f"{diff_b:+.2f} vs avg 2026",
+            "up" if diff_b >= 0 else "down",
+            f"Rentang (±RMSE): ${pred_icp_b - rmse_b:.2f} – ${pred_icp_b + rmse_b:.2f} • Avg 2026: ${avg_icp_2026:.2f}",
+            accent="amber",
+        )
         st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
         diff_db = pred_db - avg_dated_2026
-        render_pred_card("Estimasi Dated Brent (Model C)", f"${pred_db:.2f}", f"{diff_db:+.2f} vs avg 2026", "up" if diff_db >= 0 else "down", f"Estimasi ICP dari Model A: ${pred_icp_a:.2f}/barel", accent="blue")
+        render_pred_card(
+            f"Hasil Prediksi Dated Brent untuk {periode_target}",
+            f"${pred_db:.2f}",
+            f"{diff_db:+.2f} vs avg 2026",
+            "up" if diff_db >= 0 else "down",
+            f"Rentang (±RMSE): ${pred_db - rmse_c:.2f} – ${pred_db + rmse_c:.2f} • Model A ICP: ${pred_icp_a:.2f}",
+            accent="blue",
+        )
+
+    # Kalkulator Dampak Anggaran dalam Rupiah (APBN / Perusahaan)
+    st.divider()
+    st.subheader("Kalkulator Dampak Anggaran (Rupiah / APBN)")
+    st.caption(
+        "Ubah estimasi harga **ICP (Model B)** menjadi nilai **Rupiah** dan hitung selisih biaya "
+        "energi terhadap asumsi anggaran/APBN lengkap dengan rentang risiko `± RMSE`."
+    )
+    ak1, ak2, ak3 = st.columns(3)
+    with ak1:
+        kurs_idr = st.number_input(
+            "Kurs USD / IDR (Rupiah)",
+            min_value=10000,
+            max_value=25000,
+            value=16000,
+            step=100,
+            key="sim_kurs_idr",
+        )
+    with ak2:
+        vol_ribu_barel = st.number_input(
+            "Volume Paparan (Ribu Barel)",
+            min_value=1,
+            max_value=1000000,
+            value=1000,
+            step=100,
+            key="sim_vol_barel",
+            help="Contoh: 1.000 ribu barel = 1 juta barel.",
+        )
+    with ak3:
+        asumsi_icp_apbn = st.number_input(
+            "Asumsi ICP Anggaran / APBN (USD/Barel)",
+            min_value=30.0,
+            max_value=180.0,
+            value=82.0,
+            step=0.5,
+            format="%.2f",
+            key="sim_asumsi_apbn",
+        )
+
+    volume_barel = float(vol_ribu_barel) * 1000.0
+    icp_idr_per_bbl = pred_icp_b * kurs_idr
+    total_usd = pred_icp_b * volume_barel
+    total_idr = total_usd * kurs_idr
+    apbn_idr = asumsi_icp_apbn * volume_barel * kurs_idr
+    selisih_idr = total_idr - apbn_idr
+    risiko_rmse_idr = rmse_b * volume_barel * kurs_idr
+
+    def _fmt_idr_short(val: float) -> str:
+        abs_v = abs(val)
+        sign = "-" if val < 0 else ""
+        if abs_v >= 1e12:
+            return f"{sign}Rp {abs_v / 1e12:,.2f} T"
+        if abs_v >= 1e9:
+            return f"{sign}Rp {abs_v / 1e9:,.2f} M"
+        return f"{sign}Rp {abs_v / 1e6:,.2f} Jt"
+
+    bm1, bm2, bm3 = st.columns(3)
+    with bm1:
+        render_pred_card(
+            "Estimasi Harga ICP (Rp / Barel)",
+            f"Rp {icp_idr_per_bbl:,.0f}",
+            f"Kurs: Rp {kurs_idr:,.0f}/USD",
+            "neutral",
+            f"Basis prediksi Model B: ${pred_icp_b:.2f}/barel",
+            accent="blue",
+        )
+    with bm2:
+        render_pred_card(
+            f"Total Estimasi Biaya ({vol_ribu_barel:,} rb bbl)",
+            _fmt_idr_short(total_idr),
+            f"± {_fmt_idr_short(risiko_rmse_idr)} (risiko RMSE)",
+            "neutral",
+            f"Setara ${total_usd / 1e6:,.2f} juta",
+            accent="amber",
+        )
+    with bm3:
+        status_apbn = "Di atas asumsi (tekanan biaya)" if selisih_idr > 0 else "Di bawah asumsi (ruang hemat)"
+        render_pred_card(
+            f"Selisih vs Asumsi (${asumsi_icp_apbn:.2f})",
+            f"{'+' if selisih_idr > 0 else ''}{_fmt_idr_short(selisih_idr)}",
+            status_apbn,
+            "down" if selisih_idr > 0 else "up",
+            f"Total asumsi APBN: {_fmt_idr_short(apbn_idr)}",
+            accent="emerald" if selisih_idr <= 0 else "amber",
+        )
+
+    # Chart sensitivitas ICP terhadap total biaya Rupiah
+    icp_grid = np.linspace(max(40.0, pred_icp_b - 25.0), min(160.0, pred_icp_b + 25.0), 11)
+    cost_grid_miliar = (icp_grid * volume_barel * kurs_idr) / 1e9
+    fig_sens = go.Figure()
+    fig_sens.add_trace(
+        go.Bar(
+            x=[f"${v:.0f}" for v in icp_grid],
+            y=cost_grid_miliar,
+            name="Estimasi Biaya (Rp Miliar)",
+            marker=dict(color=[AMBER if abs(v - pred_icp_b) <= rmse_b else ELECTRIC for v in icp_grid]),
+            text=[f"Rp {c:,.0f} M" for c in cost_grid_miliar],
+            textposition="outside",
+            hovertemplate="<b>ICP %{x}</b><br>Total Biaya: <b>Rp %{y:,.2f} Miliar</b><extra></extra>",
+        )
+    )
+    fig_sens.add_hline(
+        y=apbn_idr / 1e9,
+        line_dash="dash",
+        line_color=EMERALD,
+        line_width=1.8,
+        annotation_text=f"Asumsi APBN: Rp {apbn_idr / 1e9:,.0f} M",
+        annotation_font=dict(color=EMERALD, size=11),
+    )
+    style_plotly_layout(
+        fig_sens,
+        title=f"Sensitivitas Biaya Energi ({vol_ribu_barel:,} Ribu Barel) terhadap Harga ICP",
+        xaxis_title="Skenario Harga ICP (USD / Barel)",
+        yaxis_title="Estimasi Biaya (Rp Miliar)",
+        height=370,
+        hovermode="x",
+    )
+    fig_sens.update_yaxes(range=[0, max(cost_grid_miliar.max(), apbn_idr / 1e9) * 1.24])
+    st.plotly_chart(fig_sens, width="stretch")
 
     if st.session_state["riwayat_simulasi"]:
         st.divider()
-        st.subheader("Riwayat Simulasi Prediksi")
+        st.subheader("Riwayat Simulasi Prediksi 2027+")
         hist_df = pd.DataFrame(st.session_state["riwayat_simulasi"])
-        st.dataframe(hist_df, hide_index=True, width="stretch")
-        st.download_button("⬇️ Download Riwayat CSV", data=hist_df.to_csv(index=False).encode("utf-8"), file_name="hasil_prediksi_2027.csv", mime="text/csv")
+        fmt_hist = {
+            c: "${:.2f}"
+            for c in ["Input EIA Brent", "Input EIA WTI", "Input Dated Brent", "Prediksi Dated Brent", "Prediksi ICP"]
+            if c in hist_df.columns
+        }
+        st.dataframe(hist_df.style.format(fmt_hist, na_rep="—"), hide_index=True, width="stretch")
+
+        hc1, hc2, hc3, _ = st.columns([1.2, 1.3, 1.0, 1.5])
+        hc1.download_button(
+            "⬇️ Download CSV",
+            data=hist_df.to_csv(index=False).encode("utf-8"),
+            file_name="hasil_prediksi_2027.csv",
+            mime="text/csv",
+            width="stretch",
+        )
+        hc2.download_button(
+            "⬇️ Download Excel",
+            data=df_to_excel_bytes(hist_df, sheet_name="Riwayat_Simulasi"),
+            file_name="hasil_prediksi_2027.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            width="stretch",
+        )
+        if hc3.button("Reset Riwayat", width="stretch", key="btn_reset_riwayat"):
+            st.session_state["riwayat_simulasi"] = []
+            st.rerun()
 
 
 def render_upload_prediksi(artifact: dict) -> None:
@@ -663,26 +1398,333 @@ def render_upload_prediksi(artifact: dict) -> None:
     tpl_df = get_template_dataframe()
     t1, t2, _ = st.columns([1.2, 1.3, 2.5])
     t1.download_button("📥 Download Template CSV", data=tpl_df.to_csv(index=False).encode("utf-8"), file_name="template_prediksi_minyak.csv", mime="text/csv")
-    t2.download_button("📥 Download Template Excel", data=df_to_excel_bytes(tpl_df), file_name="template_prediksi_minyak.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    t2.download_button("📥 Download Template Excel", data=df_to_excel_bytes(tpl_df, sheet_name="Template_Input"), file_name="template_prediksi_minyak.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
     uploaded = st.file_uploader("Unggah file skenario (.csv atau .xlsx)", type=["csv", "xlsx"])
     if uploaded is None:
         st.info("Kolom wajib: `EIA_Brent_Avg` & `EIA_WTI_Avg` (opsional: `Bulan`, `Tahun`, `Dated_Brent`).")
         return
 
-    df_in = pd.read_csv(uploaded) if uploaded.name.lower().endswith(".csv") else pd.read_excel(uploaded, engine="openpyxl")
-    df_in.columns = [str(c).strip() for c in df_in.columns]
-    result_df = df_in.copy()
+    try:
+        df_in = pd.read_csv(uploaded) if uploaded.name.lower().endswith(".csv") else pd.read_excel(uploaded, engine="openpyxl")
+    except Exception as exc:
+        st.error(f"Gagal membaca file `{uploaded.name}`: {exc}")
+        return
 
-    if "EIA_Brent_Avg" in result_df.columns and "EIA_WTI_Avg" in result_df.columns:
+    df_in.columns = [str(c).strip() for c in df_in.columns]
+    st.markdown("### Pratinjau Data yang Diunggah")
+    st.dataframe(df_in, hide_index=True, width="stretch")
+
+    cols = set(df_in.columns)
+    has_eia_pair = ("EIA_Brent_Avg" in cols) and ("EIA_WTI_Avg" in cols)
+    has_dated = "Dated_Brent" in cols
+
+    if not has_eia_pair and not has_dated:
+        st.warning(
+            "Kolom pada file belum sesuai untuk melakukan prediksi.\n\n"
+            "**Petunjuk nama kolom:**\n"
+            "- Wajib untuk prediksi `Prediksi_Dated_Brent` & `Prediksi_ICP`: `EIA_Brent_Avg` dan `EIA_WTI_Avg`\n"
+            "- Opsional untuk `Prediksi_ICP_dari_Dated_Brent`: `Dated_Brent`\n"
+            "- Opsional label waktu: `Bulan` dan `Tahun`"
+        )
+        return
+
+    result_df = df_in.copy()
+    added_cols: list[str] = []
+
+    if has_eia_pair:
         eb = pd.to_numeric(result_df["EIA_Brent_Avg"], errors="coerce")
         ew = pd.to_numeric(result_df["EIA_WTI_Avg"], errors="coerce")
-        result_df["Prediksi_Dated_Brent"] = np.where(eb.notna(), np.round(models["model_c"]["model"].predict(eb.fillna(0).to_numpy().reshape(-1, 1)), 2), np.nan)
-        result_df["Prediksi_ICP"] = np.where(eb.notna() & ew.notna(), np.round(models["model_b"]["model"].predict(np.column_stack([eb.fillna(0), ew.fillna(0)])), 2), np.nan)
+        result_df["EIA_Brent_Avg"] = eb
+        result_df["EIA_WTI_Avg"] = ew
+        result_df["Prediksi_Dated_Brent"] = np.where(
+            eb.notna(),
+            np.round(models["model_c"]["model"].predict(eb.fillna(0).to_numpy().reshape(-1, 1)), 2),
+            np.nan,
+        )
+        result_df["Prediksi_ICP"] = np.where(
+            eb.notna() & ew.notna(),
+            np.round(models["model_b"]["model"].predict(np.column_stack([eb.fillna(0), ew.fillna(0)])), 2),
+            np.nan,
+        )
+        added_cols.extend(["Prediksi_Dated_Brent", "Prediksi_ICP"])
 
-    st.success(f"Berhasil memproses **{len(result_df)} baris data**.")
-    st.dataframe(result_df, hide_index=True, width="stretch")
-    st.download_button("📊 Download Hasil Prediksi (CSV)", data=result_df.to_csv(index=False).encode("utf-8"), file_name="hasil_prediksi_upload.csv", mime="text/csv")
+    if has_dated:
+        db = pd.to_numeric(result_df["Dated_Brent"], errors="coerce")
+        result_df["Dated_Brent"] = db
+        result_df["Prediksi_ICP_dari_Dated_Brent"] = np.where(
+            db.notna(),
+            np.round(models["model_a"]["model"].predict(db.fillna(0).to_numpy().reshape(-1, 1)), 2),
+            np.nan,
+        )
+        added_cols.append("Prediksi_ICP_dari_Dated_Brent")
+
+    st.success(f"Berhasil menghitung **{', '.join(added_cols)}** untuk **{len(result_df)} baris data**.")
+    fmt_up = {
+        c: "${:.2f}"
+        for c in ["EIA_Brent_Avg", "EIA_WTI_Avg", "Dated_Brent", "Prediksi_Dated_Brent", "Prediksi_ICP", "Prediksi_ICP_dari_Dated_Brent"]
+        if c in result_df.columns
+    }
+    st.dataframe(result_df.style.format(fmt_up, na_rep="—"), hide_index=True, width="stretch")
+
+    dl1, dl2, _ = st.columns([1.2, 1.3, 2.5])
+    dl1.download_button(
+        "📊 Download Hasil CSV",
+        data=result_df.to_csv(index=False).encode("utf-8"),
+        file_name="hasil_prediksi_upload.csv",
+        mime="text/csv",
+        width="stretch",
+    )
+    dl2.download_button(
+        "📊 Download Hasil Excel",
+        data=df_to_excel_bytes(result_df, sheet_name="Hasil_Prediksi"),
+        file_name="hasil_prediksi_upload.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        width="stretch",
+    )
+
+    if len(result_df) > 1:
+        st.markdown("### Grafik Perbandingan Interaktif")
+        if "Bulan" in result_df.columns and "Tahun" in result_df.columns:
+            x_labels = [
+                f"{str(b).strip()} {str(t).replace('.0', '').strip()}".strip() or f"Baris {i+1}"
+                for i, (b, t) in enumerate(zip(result_df["Bulan"].fillna(""), result_df["Tahun"].fillna("")))
+            ]
+        elif "Bulan" in result_df.columns:
+            x_labels = [str(v).strip() if pd.notna(v) else f"Baris {i+1}" for i, v in enumerate(result_df["Bulan"])]
+        else:
+            x_labels = [f"Baris {i+1}" for i in range(len(result_df))]
+
+        fig_up = go.Figure()
+        for col_name, label, color, dash, sym in [
+            ("EIA_Brent_Avg", "EIA Brent Avg", SLATE_MUTED, "dash", "triangle-up"),
+            ("EIA_WTI_Avg", "EIA WTI Avg", EMERALD, "dot", "diamond"),
+            ("Prediksi_Dated_Brent", "Prediksi Dated Brent", ELECTRIC, "solid", "circle"),
+            ("Prediksi_ICP", "Prediksi ICP (Model B)", AMBER, "solid", "square"),
+            ("Prediksi_ICP_dari_Dated_Brent", "Prediksi ICP (Model A)", "#f43f5e", "dashdot", "star"),
+        ]:
+            if col_name in result_df.columns and result_df[col_name].notna().any():
+                fig_up.add_trace(
+                    go.Scatter(
+                        x=x_labels,
+                        y=result_df[col_name],
+                        name=label,
+                        mode="lines+markers",
+                        line=dict(color=color, width=2.2, dash=dash),
+                        marker=dict(size=8, symbol=sym, color=color),
+                        connectgaps=False,
+                        hovertemplate=f"<b>{label}</b>: $%{{y:.2f}}/barel<extra></extra>",
+                    )
+                )
+        style_plotly_layout(fig_up, title="Perbandingan Input & Hasil Prediksi (Upload)", yaxis_title="Harga (USD / Barel)", height=410)
+        fig_up.update_xaxes(categoryorder="array", categoryarray=x_labels, tickangle=-18)
+        st.plotly_chart(fig_up, width="stretch")
+
+
+def render_data_live_eia(artifact: dict) -> None:
+    models = artifact["models"]
+    fallback_daily = artifact["daily_raw_data"].copy()
+    monthly_complete = artifact["monthly_data"].dropna(subset=["Dated_Brent", "ICP"])
+    avg_dated_2026 = float(monthly_complete["Dated_Brent"].mean())
+    avg_icp_2026 = float(monthly_complete["ICP"].mean())
+
+    st.subheader("Integrasi Data Resmi Live — EIA Open Data API v2")
+    st.caption(
+        "Menarik harga spot harian resmi **Europe Brent (`RBRTE`)** dan **WTI (`RWTC`)** "
+        "langsung dari server `api.eia.gov`, lalu menghitung *nowcasting* **Dated Brent** & **ICP** otomatis."
+    )
+
+    api_key, key_source = get_eia_api_key()
+    is_live = False
+    df_daily = fallback_daily
+    fetch_error = ""
+
+    top_l, top_r = st.columns([2.2, 1.0])
+    with top_l:
+        length_opt = st.selectbox(
+            "Jumlah baris observasi API terbaru",
+            [120, 240, 400, 600],
+            index=2,
+            format_func=lambda n: f"{n} entri terbaru (± {n // 2} hari perdagangan)",
+        )
+    with top_r:
+        st.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
+        if st.button("🔄 Segarkan Data Live", width="stretch", key="btn_refresh_eia"):
+            fetch_eia_spot_prices.clear()
+
+    if api_key:
+        try:
+            df_daily = fetch_eia_spot_prices(api_key, frequency="daily", length=int(length_opt))
+            is_live = True
+            st.success(
+                f"Terhubung ke **EIA Open Data API v2** (sumber key: `{key_source}`) • "
+                f"**{len(df_daily)} hari perdagangan** dimuat (di-cache 1 jam)."
+            )
+        except Exception as exc:
+            fetch_error = str(exc)
+            st.warning(
+                f"Gagal menarik data live dari EIA API (`{fetch_error}`). "
+                "Menampilkan **mode fallback** menggunakan dataset lokal `Ringkasan_Bulanan_Minyak_2026.xlsx`."
+            )
+    else:
+        st.info(
+            f"**Mode Fallback Aktif (Dataset Lokal 2026):** API Key EIA belum diisi. "
+            f"Daftar gratis di [eia.gov/opendata/register.php]({EIA_REGISTER_URL}), lalu masukkan ke "
+            "`.streamlit/secrets.toml` (`EIA_API_KEY = \"...\"`), menu **Secrets** di Streamlit Cloud, "
+            "atau tempel sementara di kolom **API Key EIA** pada sidebar."
+        )
+
+    summary = summarize_eia_for_prediction(df_daily, models)
+
+    badge_mode = "LIVE API" if is_live else "DATA LOKAL"
+    st.markdown(
+        f"""
+        <div class="nowcast-box">
+            <div class="nowcast-title">{badge_mode} • Ringkasan Bulan Terbaru: {summary['month_label']}</div>
+            <div class="nowcast-desc">
+                Observasi Brent: <strong>{summary['days_brent']} hari</strong> (terakhir <code>{summary['latest_brent_date']}</code>)
+                &nbsp;•&nbsp; Observasi WTI: <strong>{summary['days_wti']} hari</strong> (terakhir <code>{summary['latest_wti_date']}</code>)
+                &nbsp;•&nbsp; Rata-rata Brent: <strong>${summary['month_brent_avg']:.2f}</strong>
+                &nbsp;•&nbsp; Rata-rata WTI: <strong>${summary['month_wti_avg']:.2f}</strong>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric(
+        f"Brent Spot ({summary['latest_brent_date']})",
+        f"${summary['latest_brent']:.2f}",
+        f"{summary['delta_brent']:+.2f} vs hari sebelumnya",
+    )
+    k2.metric(
+        f"WTI Spot ({summary['latest_wti_date']})",
+        f"${summary['latest_wti']:.2f}",
+        f"{summary['delta_wti']:+.2f} vs hari sebelumnya",
+    )
+    k3.metric(
+        f"Avg Brent ({summary['month_label']})",
+        f"${summary['month_brent_avg']:.2f}",
+        f"{summary['days_brent']} hari data",
+        delta_color="off",
+    )
+    k4.metric(
+        f"Avg WTI ({summary['month_label']})",
+        f"${summary['month_wti_avg']:.2f}",
+        f"{summary['days_wti']} hari data",
+        delta_color="off",
+    )
+
+    st.markdown("### Nowcasting Otomatis dari Data EIA")
+    p1, p2, p3 = st.columns(3)
+    with p1:
+        diff_db = summary["pred_dated_brent_c"] - avg_dated_2026
+        render_pred_card(
+            f"Prediksi Dated Brent — {summary['month_label']}",
+            f"${summary['pred_dated_brent_c']:.2f}",
+            f"{diff_db:+.2f} vs avg 2026",
+            "up" if diff_db >= 0 else "down",
+            f"Model C • Dari avg Brent ${summary['month_brent_avg']:.2f}",
+            accent="blue",
+        )
+    with p2:
+        diff_icp = summary["pred_icp_b"] - avg_icp_2026
+        render_pred_card(
+            f"Prediksi ICP — {summary['month_label']}",
+            f"${summary['pred_icp_b']:.2f}",
+            f"{diff_icp:+.2f} vs avg 2026",
+            "up" if diff_icp >= 0 else "down",
+            f"Model B • Berantai C→A: ${summary['pred_icp_ca']:.2f}/barel",
+            accent="amber",
+        )
+    with p3:
+        diff_day = summary["pred_brent_next_d"] - summary["latest_brent"]
+        render_pred_card(
+            "Proyeksi Brent Hari Berikutnya (t)",
+            f"${summary['pred_brent_next_d']:.2f}",
+            f"{diff_day:+.2f} vs Brent terakhir",
+            "up" if diff_day >= 0 else "down",
+            f"Model D • Input Brent ${summary['latest_brent']:.2f}, WTI ${summary['latest_wti']:.2f}",
+            accent="emerald",
+        )
+
+    st.markdown("")
+    fig_live = go.Figure()
+    fig_live.add_trace(
+        go.Scatter(
+            x=df_daily["Tanggal"],
+            y=df_daily["Brent"],
+            name="Europe Brent Spot (RBRTE)",
+            mode="lines",
+            line=dict(color=ELECTRIC, width=2.2),
+            fill="tozeroy",
+            fillcolor="rgba(56, 189, 248, 0.08)",
+            hovertemplate="<b>Brent (RBRTE)</b>: $%{y:.2f}/barel<extra></extra>",
+        )
+    )
+    fig_live.add_trace(
+        go.Scatter(
+            x=df_daily["Tanggal"],
+            y=df_daily["WTI"],
+            name="WTI Spot (RWTC)",
+            mode="lines",
+            line=dict(color=AMBER, width=2.0),
+            hovertemplate="<b>WTI (RWTC)</b>: $%{y:.2f}/barel<extra></extra>",
+        )
+    )
+    style_plotly_layout(
+        fig_live,
+        title=f"Tren Spot Harian EIA ({badge_mode}): Brent vs WTI",
+        yaxis_title="Harga (USD / Barel)",
+        height=420,
+    )
+    fig_live.update_xaxes(
+        type="date",
+        rangeselector=dict(
+            buttons=[
+                dict(count=1, label="1B", step="month", stepmode="backward"),
+                dict(count=3, label="3B", step="month", stepmode="backward"),
+                dict(count=6, label="6B", step="month", stepmode="backward"),
+                dict(step="all", label="Semua"),
+            ],
+            font=dict(size=11),
+        ),
+        rangeslider=dict(visible=True, thickness=0.07),
+    )
+    st.plotly_chart(fig_live, width="stretch")
+
+    st.subheader("Rekap Bulanan EIA & Prediksi Otomatis")
+    monthly_out = summary["monthly_table"]
+    st.dataframe(
+        monthly_out.style.format(
+            {
+                "EIA_Brent_Avg": "${:.2f}",
+                "EIA_WTI_Avg": "${:.2f}",
+                "Prediksi_Dated_Brent": "${:.2f}",
+                "Prediksi_ICP": "${:.2f}",
+            },
+            na_rep="—",
+        ),
+        hide_index=True,
+        width="stretch",
+    )
+
+    dl1, dl2, _ = st.columns([1.2, 1.3, 2.5])
+    dl1.download_button(
+        "⬇️ Download Rekap CSV",
+        data=monthly_out.to_csv(index=False).encode("utf-8"),
+        file_name="data_live_eia_prediksi.csv",
+        mime="text/csv",
+        width="stretch",
+    )
+    dl2.download_button(
+        "⬇️ Download Rekap Excel",
+        data=df_to_excel_bytes(monthly_out, sheet_name="Live_EIA_Prediksi"),
+        file_name="data_live_eia_prediksi.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        width="stretch",
+    )
 
 
 def render_syariah_rekomendasi() -> None:
@@ -736,9 +1778,25 @@ def main() -> None:
                 "Evaluasi Model",
                 "Simulasi Prediksi Interaktif",
                 "Upload File & Prediksi",
+                "Data Live EIA",
                 "Nilai Syariah & Rekomendasi",
             ],
         )
+        st.divider()
+
+        st.markdown("**Integrasi API EIA (Opsional)**")
+        st.text_input(
+            "API Key EIA",
+            type="password",
+            key="eia_api_key_input",
+            placeholder="Tempel API Key EIA...",
+            help=f"Gratis di {EIA_REGISTER_URL} atau simpan permanen di .streamlit/secrets.toml",
+        )
+        active_key, active_src = get_eia_api_key()
+        if active_key:
+            st.caption(f"🟢 Status: Aktif ({active_src})")
+        else:
+            st.caption("⚪ Status: Mode Lokal (Fallback)")
         st.divider()
 
         st.markdown(
@@ -769,6 +1827,8 @@ def main() -> None:
         render_simulasi(artifact)
     elif menu == "Upload File & Prediksi":
         render_upload_prediksi(artifact)
+    elif menu == "Data Live EIA":
+        render_data_live_eia(artifact)
     else:
         render_syariah_rekomendasi()
 
