@@ -1,5 +1,8 @@
 # 🛢️ OilPriceID 2026 — Sistem Prediksi Harga Minyak Mentah (ICP & Dated Brent)
 
+[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://oilpriceid.streamlit.app)
+**🌐 Aplikasi Live:** [https://oilpriceid.streamlit.app](https://oilpriceid.streamlit.app)
+
 **OilPriceID 2026** adalah aplikasi analitik dan prediksi harga minyak mentah (**Indonesian Crude Price / ICP** dan **Dated Brent**) berbasis **Linear Regression** yang dibangun menggunakan **Streamlit** dan **Plotly** untuk memenuhi **Tugas UAS Mata Kuliah Data Analytics — Universitas Tazkia**.
 
 Aplikasi ini dilengkapi tema **Dual Mode (Dark / Light Glassmorphism)** serta integrasi **Data Live U.S. EIA Open Data API v2**.
