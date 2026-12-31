@@ -1,0 +1,1170 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sistem Prediksi Harga Minyak Mentah (ICP & Dated Brent) | OilPriceID 2026</title>
+
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap"
+        rel="stylesheet" />
+
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        navy: {
+                            950: '#070d1a',
+                            900: '#0b1326',
+                            800: '#0f172a',
+                            700: '#17233f',
+                        },
+                        amber: {
+                            400: '#fbbf24',
+                            500: '#f59e0b',
+                            600: '#d97706',
+                        },
+                        electric: {
+                            400: '#38bdf8',
+                            500: '#0ea5e9',
+                        },
+                    },
+                },
+            },
+        };
+    </script>
+
+    <!-- Chart.js CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <!-- SheetJS (untuk baca & tulis file CSV / Excel di browser) -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+    <!-- GSAP & ScrollTrigger CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
+
+    <!-- Lenis Smooth Scroll CDN -->
+    <script src="https://unpkg.com/lenis@1.1.13/dist/lenis.min.js"></script>
+
+    <style>
+        html {
+            scroll-behavior: auto;
+            background-color: #070d1a;
+            color: #f8fafc;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #070d1a;
+            overflow-x: hidden;
+            margin: 0;
+            padding: 0;
+        }
+
+        html.lenis,
+        html.lenis body {
+            height: auto;
+        }
+
+        .lenis.lenis-smooth {
+            scroll-behavior: auto !important;
+        }
+
+        .lenis.lenis-smooth [data-lenis-prevent] {
+            overscroll-behavior: contain;
+        }
+
+        .bg-grid-pattern {
+            background-image:
+                linear-gradient(to right, rgba(56, 189, 248, 0.05) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(56, 189, 248, 0.05) 1px, transparent 1px);
+            background-size: 48px 48px;
+        }
+
+        .glass-nav {
+            background: rgba(7, 13, 26, 0.78);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+        }
+
+        .glass-card {
+            background: linear-gradient(145deg, rgba(15, 23, 42, 0.85), rgba(11, 19, 38, 0.92));
+            border: 1px solid rgba(148, 163, 184, 0.14);
+            backdrop-filter: blur(10px);
+            position: relative;
+            overflow: hidden;
+            transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 0.32s ease,
+                box-shadow 0.32s ease;
+        }
+
+        .spotlight-card::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border-radius: inherit;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.35s ease;
+            background: radial-gradient(420px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
+                    rgba(56, 189, 248, 0.14),
+                    rgba(245, 158, 11, 0.06) 35%,
+                    transparent 70%);
+        }
+
+        .spotlight-card:hover::before {
+            opacity: 1;
+        }
+
+        .spotlight-card:hover {
+            transform: translateY(-6px);
+            border-color: rgba(56, 189, 248, 0.42);
+            box-shadow:
+                0 18px 40px -15px rgba(2, 6, 23, 0.8),
+                0 0 24px -8px rgba(56, 189, 248, 0.25);
+        }
+
+        .spotlight-amber:hover {
+            border-color: rgba(245, 158, 11, 0.5);
+            box-shadow:
+                0 18px 40px -15px rgba(2, 6, 23, 0.8),
+                0 0 26px -8px rgba(245, 158, 11, 0.28);
+        }
+
+        .spotlight-emerald:hover {
+            border-color: rgba(16, 185, 129, 0.5);
+            box-shadow:
+                0 18px 40px -15px rgba(2, 6, 23, 0.8),
+                0 0 26px -8px rgba(16, 185, 129, 0.28);
+        }
+
+        input[type='range'].energy-slider {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 6px;
+            border-radius: 9999px;
+            background: #1e293b;
+            outline: none;
+        }
+
+        input[type='range'].energy-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #f59e0b;
+            border: 2px solid #070d1a;
+            cursor: pointer;
+            box-shadow: 0 0 12px rgba(245, 158, 11, 0.7);
+            transition: transform 0.15s ease;
+        }
+
+        input[type='range'].energy-slider::-webkit-slider-thumb:hover {
+            transform: scale(1.18);
+        }
+
+        input[type='range'].energy-slider-blue::-webkit-slider-thumb {
+            background: #38bdf8;
+            box-shadow: 0 0 12px rgba(56, 189, 248, 0.7);
+        }
+    </style>
+</head>
+
+<body class="bg-navy-950 text-slate-100 antialiased selection:bg-amber-500/30 selection:text-amber-200">
+
+    <!-- ===================== NAVBAR STICKY GLASSMORPHISM ===================== -->
+    <header class="glass-nav fixed top-0 left-0 right-0 z-50">
+        <div class="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
+            <a href="#beranda" class="flex items-center gap-2.5 group">
+                <div
+                    class="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500 to-amber-600 text-navy-950 shadow-lg shadow-amber-500/20 transition-transform duration-300 group-hover:scale-105">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z" />
+                    </svg>
+                </div>
+                <div class="flex flex-col leading-tight">
+                    <span class="text-sm font-bold tracking-tight text-white sm:text-base">OilPriceID <span
+                            class="text-amber-400">2026</span></span>
+                    <span class="text-[10px] font-medium uppercase tracking-wider text-slate-400">Energy
+                        Analytics</span>
+                </div>
+            </a>
+
+            <nav class="hidden items-center gap-5 text-sm font-medium text-slate-300 lg:flex">
+                <a href="#beranda" class="transition-colors hover:text-amber-400">Beranda</a>
+                <a href="#ringkasan" class="transition-colors hover:text-amber-400">Ringkasan</a>
+                <a href="#grafik" class="transition-colors hover:text-amber-400">Visualisasi</a>
+                <a href="#simulasi" class="transition-colors hover:text-amber-400">Simulasi</a>
+                <a href="#upload" class="transition-colors hover:text-electric-400">Upload File</a>
+                <a href="#syariah" class="transition-colors hover:text-emerald-400">Nilai Syariah</a>
+                <a href="#rekomendasi" class="transition-colors hover:text-amber-400">Rekomendasi</a>
+            </nav>
+
+            <div class="flex items-center gap-3">
+                <a href="#upload"
+                    class="rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 px-4 py-2 text-xs font-semibold text-navy-950 shadow-lg shadow-amber-500/20 transition-all duration-300 hover:scale-105 hover:brightness-110 sm:text-sm">
+                    Upload &amp; Prediksi
+                </a>
+            </div>
+        </div>
+    </header>
+
+    <main>
+        <!-- ===================== HERO SECTION (FIXED CENTER) ===================== -->
+        <section id="beranda"
+            style="position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; width:100%; min-height:100vh; padding-top:80px; padding-bottom:64px; text-align:center; overflow:hidden;">
+            <div class="bg-grid-pattern pointer-events-none absolute inset-0 opacity-60"></div>
+            <div class="parallax-orb pointer-events-none absolute -top-24 -left-24 h-96 w-96 rounded-full bg-electric-400/15 blur-[110px]"
+                data-speed="0.25"></div>
+            <div class="parallax-orb pointer-events-none absolute top-1/3 -right-24 h-[28rem] w-[28rem] rounded-full bg-amber-500/15 blur-[120px]"
+                data-speed="-0.2"></div>
+            <div class="parallax-orb pointer-events-none bottom-0 left-1/3 h-72 w-72 rounded-full bg-emerald-500/10 blur-[100px]"
+                data-speed="0.15"></div>
+
+            <div style="position:relative; z-index:10; width:100%; max-width:1024px; margin-left:auto; margin-right:auto; display:flex; flex-direction:column; align-items:center; text-align:center;"
+                class="px-4 sm:px-6 lg:px-8">
+                <div style="margin-left:auto; margin-right:auto;"
+                    class="hero-stagger mb-6 inline-flex items-center justify-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs font-medium text-amber-300 backdrop-blur-sm sm:text-sm">
+                    <span class="h-2 w-2 animate-pulse rounded-full bg-amber-400"></span>
+                    Dataset Resmi Kepmen ESDM &amp; EIA Tahun 2026
+                </div>
+
+                <h1 style="width:100%; text-align:center; margin-left:auto; margin-right:auto;"
+                    class="hero-stagger text-3xl font-extrabold tracking-tight text-white sm:text-5xl lg:text-6xl lg:leading-[1.12]">
+                    Selamat Datang di <span
+                        class="bg-gradient-to-r from-amber-300 via-amber-400 to-electric-400 bg-clip-text text-transparent">Sistem
+                        Prediksi Harga Minyak Mentah</span> (ICP &amp; Dated Brent)
+                </h1>
+
+                <p style="width:100%; max-width:768px; text-align:center; margin-left:auto; margin-right:auto;"
+                    class="hero-stagger mt-6 text-base leading-relaxed text-slate-300 sm:text-lg">
+                    Platform analisis pasar energi berbasis <strong class="text-white">Linear Regression</strong> dan
+                    perspektif <strong class="text-emerald-400">Ekonomi Syariah</strong> untuk melakukan <em
+                        class="text-electric-400">nowcasting</em> Desember 2026, prediksi massal lewat <strong
+                        class="text-white">Upload File</strong>, serta simulasi skenario (<strong
+                        class="text-amber-400">2027+</strong>).
+                </p>
+
+                <div style="width:100%; justify-content:center; align-items:center; margin-left:auto; margin-right:auto;"
+                    class="hero-stagger mt-9 flex flex-col gap-4 sm:flex-row">
+                    <a href="#simulasi"
+                        class="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 px-7 py-3.5 text-sm font-bold text-navy-950 shadow-xl shadow-amber-500/25 transition-all duration-300 hover:scale-105 hover:brightness-110 sm:w-auto sm:text-base">
+                        <span>Mulai Simulasi Prediksi</span>
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24"
+                            stroke="currentColor" stroke-width="2.5">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+                        </svg>
+                    </a>
+                    <a href="#upload"
+                        class="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-navy-800/80 px-7 py-3.5 text-sm font-semibold text-slate-100 backdrop-blur-sm transition-all duration-300 hover:border-electric-400/60 hover:bg-navy-700/80 hover:text-electric-400 sm:w-auto sm:text-base">
+                        <span>Upload File CSV / Excel</span>
+                    </a>
+                </div>
+
+                <div style="width:100%; max-width:672px; margin-left:auto; margin-right:auto;"
+                    class="hero-stagger mt-14 grid grid-cols-3 gap-4 rounded-2xl border border-slate-800/80 bg-navy-900/60 p-4 backdrop-blur-md">
+                    <div>
+                        <p class="text-lg font-bold text-white sm:text-xl">11 Bulan</p>
+                        <p class="text-[11px] text-slate-400 sm:text-xs">Data Aktual 2026</p>
+                    </div>
+                    <div class="border-x border-slate-800">
+                        <p class="text-lg font-bold text-amber-400 sm:text-xl">4 Model</p>
+                        <p class="text-[11px] text-slate-400 sm:text-xs">Linear Regression</p>
+                    </div>
+                    <div>
+                        <p class="text-lg font-bold text-emerald-400 sm:text-xl">Syariah</p>
+                        <p class="text-[11px] text-slate-400 sm:text-xs">Perspektif &amp; Rekomendasi</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ===================== SECTION KPI RINGKASAN 2026 ===================== -->
+        <section id="ringkasan" class="relative py-16 sm:py-20">
+            <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+                <div class="reveal-section mb-10 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+                    <div>
+                        <span class="text-xs font-semibold uppercase tracking-widest text-amber-400">Ringkasan Pasar
+                            Energi</span>
+                        <h2 class="mt-2 text-2xl font-bold text-white sm:text-3xl">Indikator Kunci Minyak Mentah 2026
+                        </h2>
+                    </div>
+                    <p class="max-w-md text-sm text-slate-400">
+                        Data resmi terakhir yang dirilis per <span class="font-medium text-slate-200">November
+                            2026</span> (Kepmen ESDM No. 471.K/MG.03/MEM.M/2026).
+                    </p>
+                </div>
+
+                <div class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+                    <div class="reveal-card glass-card spotlight-card rounded-2xl p-6">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-medium uppercase tracking-wider text-slate-400">Dated Brent Nov
+                                2026</span>
+                            <span class="rounded-lg bg-electric-400/10 p-2 text-electric-400">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24"
+                                    stroke="currentColor" stroke-width="2">
+                                    <path stroke-linecap="round" stroke-linejoin="round"
+                                        d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
+                                </svg>
+                            </span>
+                        </div>
+                        <div class="mt-4 flex items-baseline gap-1">
+                            <span class="text-3xl font-extrabold text-white">$<span class="kpi-counter"
+                                    data-target="95.12" data-decimals="2">0.00</span></span>
+                            <span class="text-xs text-slate-400">/ barel</span>
+                        </div>
+                        <p class="mt-3 text-xs text-rose-400">▼ -$29.65 vs Okt 2026 ($124.77)</p>
+                    </div>
+
+                    <div class="reveal-card glass-card spotlight-card spotlight-amber rounded-2xl p-6">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-medium uppercase tracking-wider text-slate-400">ICP Nov
+                                2026</span>
+                            <span class="rounded-lg bg-amber-500/10 p-2 text-amber-400">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24"
+                                    stroke="currentColor" stroke-width="2">
+                                    <path stroke-linecap="round" stroke-linejoin="round"
+                                        d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                </svg>
+                            </span>
+                        </div>
+                        <div class="mt-4 flex items-baseline gap-1">
+                            <span class="text-3xl font-extrabold text-amber-400">$<span class="kpi-counter"
+                                    data-target="95.11" data-decimals="2">0.00</span></span>
+                            <span class="text-xs text-slate-400">/ barel</span>
+                        </div>
+                        <p class="mt-3 text-xs text-rose-400">▼ -$22.13 vs Okt 2026 ($117.24)</p>
+                    </div>
+
+                    <div class="reveal-card glass-card spotlight-card rounded-2xl p-6">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-medium uppercase tracking-wider text-slate-400">Selisih (Spread)
+                                Nov</span>
+                            <span class="rounded-lg bg-emerald-500/10 p-2 text-emerald-400">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24"
+                                    stroke="currentColor" stroke-width="2">
+                                    <path stroke-linecap="round" stroke-linejoin="round"
+                                        d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+                                </svg>
+                            </span>
+                        </div>
+                        <div class="mt-4 flex items-baseline gap-1">
+                            <span class="text-3xl font-extrabold text-emerald-400">-$<span class="kpi-counter"
+                                    data-target="0.01" data-decimals="2">0.00</span></span>
+                            <span class="text-xs text-slate-400">/ barel</span>
+                        </div>
+                        <p class="mt-3 text-xs text-slate-400">Spread paling rapat di tahun 2026</p>
+                    </div>
+
+                    <div class="reveal-card glass-card spotlight-card rounded-2xl p-6">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-medium uppercase tracking-wider text-slate-400">Rata-rata Dated
+                                Brent</span>
+                            <span class="rounded-lg bg-sky-500/10 p-2 text-sky-400">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24"
+                                    stroke="currentColor" stroke-width="2">
+                                    <path stroke-linecap="round" stroke-linejoin="round"
+                                        d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                                </svg>
+                            </span>
+                        </div>
+                        <div class="mt-4 flex items-baseline gap-1">
+                            <span class="text-3xl font-extrabold text-white">$<span class="kpi-counter"
+                                    data-target="96.94" data-decimals="2">0.00</span></span>
+                            <span class="text-xs text-slate-400">/ barel</span>
+                        </div>
+                        <p class="mt-3 text-xs text-slate-400">Periode Januari – November 2026</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ===================== SECTION GRAFIK INTERAKTIF ===================== -->
+        <section id="grafik" class="relative py-16 sm:py-20">
+            <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+                <div class="reveal-section mb-10 text-center">
+                    <span class="text-xs font-semibold uppercase tracking-widest text-electric-400">Visualisasi Data
+                        2026</span>
+                    <h2 class="mt-2 text-2xl font-bold text-white sm:text-3xl">Pergerakan Bulanan ICP, Dated Brent &amp;
+                        EIA Brent</h2>
+                    <p class="mx-auto mt-3 max-w-2xl text-sm text-slate-400">
+                        Arahkan kursor pada grafik untuk melihat detail harga aktual per bulan (USD/barel) serta selisih
+                        harga (<em class="text-slate-300">spread</em>) antara ICP dan Dated Brent.
+                    </p>
+                </div>
+
+                <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+                    <div class="reveal-card glass-card spotlight-card rounded-2xl p-5 sm:p-6 lg:col-span-2">
+                        <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h3 class="text-base font-semibold text-white">Tren Harga Bulanan 2026 (Jan – Nov)</h3>
+                                <p class="text-xs text-slate-400">Dated Brent vs ICP vs EIA Brent Avg</p>
+                            </div>
+                            <span
+                                class="rounded-full border border-slate-700 bg-navy-800 px-3 py-1 text-[11px] text-slate-300">USD
+                                / Barel</span>
+                        </div>
+                        <div class="relative h-72 w-full sm:h-80">
+                            <canvas id="trendChart"></canvas>
+                        </div>
+                    </div>
+
+                    <div class="reveal-card glass-card spotlight-card spotlight-amber rounded-2xl p-5 sm:p-6">
+                        <div class="mb-4">
+                            <h3 class="text-base font-semibold text-white">Selisih (Spread) 2026</h3>
+                            <p class="text-xs text-slate-400">ICP dikurangi Dated Brent</p>
+                        </div>
+                        <div class="relative h-72 w-full sm:h-80">
+                            <canvas id="spreadChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ===================== SECTION SIMULASI PREDIKSI INTERAKTIF ===================== -->
+        <section id="simulasi" class="relative py-16 sm:py-20">
+            <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+                <div class="reveal-section mb-10 text-center">
+                    <span class="text-xs font-semibold uppercase tracking-widest text-amber-400">Real-Time
+                        Calculator</span>
+                    <h2 class="mt-2 text-2xl font-bold text-white sm:text-3xl">Simulasi Prediksi Harga Interaktif</h2>
+                    <p class="mx-auto mt-3 max-w-2xl text-sm text-slate-400">
+                        Geser slider atau ubah angka di bawah untuk mensimulasikan estimasi <strong
+                            class="text-white">Nowcasting Desember 2026</strong> atau skenario harga bulan/tahun
+                        berikutnya (<strong class="text-amber-400">2027+</strong>).
+                    </p>
+                </div>
+
+                <div class="reveal-card grid grid-cols-1 gap-6 lg:grid-cols-12">
+                    <div class="glass-card rounded-2xl p-6 sm:p-8 lg:col-span-7">
+                        <h3 class="mb-6 text-lg font-bold text-white">Parameter Input Acuan Pasar</h3>
+
+                        <div class="mb-7">
+                            <div class="mb-2 flex items-center justify-between">
+                                <label for="inputEiaBrent" class="text-sm font-medium text-slate-200">EIA Brent Avg
+                                    (USD/Barel)</label>
+                                <input id="inputEiaBrent" type="number" step="0.1" min="40" max="160" value="92.52"
+                                    class="w-24 rounded-lg border border-slate-700 bg-navy-950 px-3 py-1.5 text-right text-sm font-semibold text-electric-400 focus:border-electric-400 focus:outline-none" />
+                            </div>
+                            <input id="sliderEiaBrent" type="range" step="0.1" min="40" max="160" value="92.52"
+                                class="energy-slider energy-slider-blue" />
+                            <div class="mt-1 flex justify-between text-[11px] text-slate-500">
+                                <span>$40</span>
+                                <span>Default Des 2026: $92.52</span>
+                                <span>$160</span>
+                            </div>
+                        </div>
+
+                        <div class="mb-7">
+                            <div class="mb-2 flex items-center justify-between">
+                                <label for="inputEiaWti" class="text-sm font-medium text-slate-200">EIA WTI Avg
+                                    (USD/Barel)</label>
+                                <input id="inputEiaWti" type="number" step="0.1" min="35" max="150" value="83.34"
+                                    class="w-24 rounded-lg border border-slate-700 bg-navy-950 px-3 py-1.5 text-right text-sm font-semibold text-amber-400 focus:border-amber-400 focus:outline-none" />
+                            </div>
+                            <input id="sliderEiaWti" type="range" step="0.1" min="35" max="150" value="83.34"
+                                class="energy-slider" />
+                            <div class="mt-1 flex justify-between text-[11px] text-slate-500">
+                                <span>$35</span>
+                                <span>Default Des 2026: $83.34</span>
+                                <span>$150</span>
+                            </div>
+                        </div>
+
+                        <div class="mb-6">
+                            <div class="mb-2 flex items-center justify-between">
+                                <label for="inputDatedBrent" class="text-sm font-medium text-slate-200">Dated Brent
+                                    Aktual (untuk Model A)</label>
+                                <input id="inputDatedBrent" type="number" step="0.1" min="40" max="160" value="95.12"
+                                    class="w-24 rounded-lg border border-slate-700 bg-navy-950 px-3 py-1.5 text-right text-sm font-semibold text-white focus:border-amber-400 focus:outline-none" />
+                            </div>
+                            <input id="sliderDatedBrent" type="range" step="0.1" min="40" max="160" value="95.12"
+                                class="energy-slider" />
+                            <div class="mt-1 flex justify-between text-[11px] text-slate-500">
+                                <span>$40</span>
+                                <span>Default Nov 2026: $95.12</span>
+                                <span>$160</span>
+                            </div>
+                        </div>
+
+                        <div class="flex justify-end">
+                            <button id="btnResetSim" type="button"
+                                class="rounded-xl border border-slate-700 bg-navy-800 px-4 py-2 text-xs font-medium text-slate-300 transition hover:border-amber-400/50 hover:text-amber-300">
+                                Reset ke Nilai Default
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-col gap-5 lg:col-span-5">
+                        <div
+                            class="glass-card spotlight-card spotlight-amber flex-1 rounded-2xl p-6 border-amber-500/30">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-semibold uppercase tracking-wider text-amber-400">Estimasi ICP
+                                    (Model B)</span>
+                                <span
+                                    class="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-amber-300">EIA
+                                    Brent + WTI</span>
+                            </div>
+                            <div class="mt-4 flex items-baseline gap-2">
+                                <span id="outIcpEia"
+                                    class="text-4xl font-extrabold text-amber-400 sm:text-5xl">$0.00</span>
+                                <span class="text-sm text-slate-400">/ barel</span>
+                            </div>
+                            <p id="diffIcpAvg" class="mt-3 text-xs text-slate-300">Membandingkan terhadap rata-rata
+                                2026...</p>
+                        </div>
+
+                        <div class="glass-card spotlight-card flex-1 rounded-2xl p-6">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-semibold uppercase tracking-wider text-electric-400">Estimasi
+                                    Dated Brent (Model C)</span>
+                                <span
+                                    class="rounded-full bg-electric-400/15 px-2.5 py-0.5 text-[10px] font-semibold text-electric-400">EIA
+                                    Brent</span>
+                            </div>
+                            <div class="mt-3 flex items-baseline gap-2">
+                                <span id="outDatedBrent"
+                                    class="text-3xl font-extrabold text-white sm:text-4xl">$0.00</span>
+                                <span class="text-xs text-slate-400">/ barel</span>
+                            </div>
+                            <p id="diffDbAvg" class="mt-2 text-xs text-slate-400">Rata-rata Jan–Nov 2026: $96.94 / barel
+                            </p>
+                        </div>
+
+                        <div class="glass-card spotlight-card rounded-2xl p-5">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-medium text-slate-300">Estimasi ICP dari Dated Brent (Model
+                                    A)</span>
+                                <span id="outIcpDb" class="text-xl font-bold text-emerald-400">$0.00</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ===================== SECTION UPLOAD FILE & PREDIKSI MASSAL ===================== -->
+        <section id="upload" class="relative py-16 sm:py-20">
+            <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+                <div class="reveal-section mb-10 text-center">
+                    <span class="text-xs font-semibold uppercase tracking-widest text-electric-400">Batch
+                        Forecasting</span>
+                    <h2 class="mt-2 text-2xl font-bold text-white sm:text-3xl">Upload File &amp; Prediksi Massal</h2>
+                    <p class="mx-auto mt-3 max-w-2xl text-sm text-slate-400">
+                        Unggah file <strong class="text-white">.CSV</strong> atau <strong
+                            class="text-white">.XLSX</strong>
+                        berisi proyeksi harga acuan EIA untuk menghitung estimasi <strong class="text-amber-400">Dated
+                            Brent &amp; ICP</strong> secara otomatis untuk banyak bulan sekaligus.
+                    </p>
+                </div>
+
+                <div class="reveal-card glass-card rounded-2xl p-6 sm:p-8">
+                    <div class="grid grid-cols-1 gap-6 lg:grid-cols-12 items-center">
+                        <div class="lg:col-span-8">
+                            <label for="fileUploadInput"
+                                class="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-700 bg-navy-900/60 px-6 py-10 text-center transition hover:border-electric-400/70 hover:bg-navy-800/60 cursor-pointer">
+                                <div
+                                    class="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-electric-400/10 text-electric-400">
+                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none"
+                                        viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                        <path stroke-linecap="round" stroke-linejoin="round"
+                                            d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                                    </svg>
+                                </div>
+                                <p class="text-sm font-semibold text-white">Klik untuk memilih file CSV atau Excel
+                                    (.xlsx)</p>
+                                <p id="uploadedFileName" class="mt-1 text-xs text-slate-400">Kolom wajib:
+                                    <code class="text-amber-300">EIA_Brent_Avg</code> &amp; <code
+                                        class="text-amber-300">EIA_WTI_Avg</code>
+                                    (Opsional: <code>Bulan</code>, <code>Tahun</code>, <code>Dated_Brent</code>)
+                                </p>
+                                <input id="fileUploadInput" type="file" accept=".csv,.xlsx,.xls" class="hidden" />
+                            </label>
+                        </div>
+
+                        <div class="lg:col-span-4 flex flex-col gap-3">
+                            <button id="btnDownloadTemplate" type="button"
+                                class="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-navy-800 px-5 py-3 text-sm font-semibold text-slate-200 transition hover:border-electric-400/60 hover:text-electric-400">
+                                📥 Download Template CSV
+                            </button>
+                            <button id="btnDownloadResult" type="button" disabled
+                                class="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 px-5 py-3 text-sm font-bold text-navy-950 shadow-lg shadow-amber-500/20 transition hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed">
+                                📊 Download Hasil Prediksi (CSV)
+                            </button>
+                            <p class="text-[11px] leading-relaxed text-slate-400">
+                                Proses dilakukan langsung di browser Anda (aman, cepat, tanpa mengirim file ke server
+                                luar).
+                            </p>
+                        </div>
+                    </div>
+
+                    <div id="uploadAlert" class="mt-5 hidden rounded-xl border px-4 py-3 text-xs sm:text-sm"></div>
+
+                    <div id="uploadResultContainer" class="mt-8 hidden">
+                        <h3 class="mb-4 text-base font-bold text-white">Hasil Prediksi Massal Otomatis</h3>
+                        <div class="overflow-x-auto rounded-xl border border-slate-800">
+                            <table class="min-w-full divide-y divide-slate-800 text-left text-xs sm:text-sm">
+                                <thead id="uploadTableHead" class="bg-navy-900 text-slate-300"></thead>
+                                <tbody id="uploadTableBody"
+                                    class="divide-y divide-slate-800/70 bg-navy-950/60 text-slate-200"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ===================== SECTION NILAI-NILAI SYARIAH ===================== -->
+        <section id="syariah" class="relative py-16 sm:py-20">
+            <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+                <div class="reveal-section mb-10 text-center">
+                    <span class="text-xs font-semibold uppercase tracking-widest text-emerald-400">Perspektif Ekonomi
+                        Islam</span>
+                    <h2 class="mt-2 text-2xl font-bold text-white sm:text-3xl">Nilai-Nilai Syariah dalam Analisis Harga
+                        Minyak</h2>
+                    <p class="mx-auto mt-3 max-w-2xl text-sm text-slate-400">
+                        Prediksi harga minyak mentah tidak hanya bernilai ekonomis, tetapi juga menjadi instrumen
+                        pengambilan keputusan yang selaras dengan prinsip <strong class="text-emerald-400">Maqashid
+                            Syariah</strong>.
+                    </p>
+                </div>
+
+                <div class="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-4">
+                    <div class="reveal-card glass-card spotlight-card spotlight-emerald rounded-2xl p-6">
+                        <div
+                            class="mb-4 inline-flex rounded-xl bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-400">
+                            Al-‘Adl &amp; Ash-Shidq
+                        </div>
+                        <h3 class="text-base font-bold text-white">Keadilan &amp; Transparansi</h3>
+                        <p class="mt-2 text-xs leading-relaxed text-slate-400">
+                            Penyajian data aktual resmi (Kepmen ESDM &amp; EIA) dan hasil evaluasi model secara jujur
+                            mencegah asimetri informasi (<em class="text-slate-300">tadlis</em>) sehingga penetapan
+                            harga
+                            lebih adil bagi pemerintah maupun masyarakat.
+                        </p>
+                    </div>
+
+                    <div class="reveal-card glass-card spotlight-card spotlight-emerald rounded-2xl p-6">
+                        <div
+                            class="mb-4 inline-flex rounded-xl bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-400">
+                            Menghindari Gharar
+                        </div>
+                        <h3 class="text-base font-bold text-white">Mitigasi Ketidakpastian</h3>
+                        <p class="mt-2 text-xs leading-relaxed text-slate-400">
+                            Penggunaan pemodelan kuantitatif terukur membantu mengurangi spekulasi buta (<em
+                                class="text-slate-300">maysir</em>) dan ketidakpastian berlebihan (<em
+                                class="text-slate-300">gharar</em>) dalam kontrak pengadaan energi masa depan.
+                        </p>
+                    </div>
+
+                    <div class="reveal-card glass-card spotlight-card spotlight-emerald rounded-2xl p-6">
+                        <div
+                            class="mb-4 inline-flex rounded-xl bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-400">
+                            Hifz al-Mal &amp; Maslahah
+                        </div>
+                        <h3 class="text-base font-bold text-white">Perlindungan Aset &amp; APBN</h3>
+                        <p class="mt-2 text-xs leading-relaxed text-slate-400">
+                            Estimasi ICP yang akurat membantu menjaga stabilitas fiskal negara, melindungi subsidi
+                            energi
+                            tepat sasaran bagi rakyat kecil, dan mendukung kemaslahatan umum.
+                        </p>
+                    </div>
+
+                    <div class="reveal-card glass-card spotlight-card spotlight-emerald rounded-2xl p-6">
+                        <div
+                            class="mb-4 inline-flex rounded-xl bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-400">
+                            Akad Energi Halal
+                        </div>
+                        <h3 class="text-base font-bold text-white">Transaksi Sektor Riil</h3>
+                        <p class="mt-2 text-xs leading-relaxed text-slate-400">
+                            Hasil prediksi diarahkan untuk perencanaan jual beli fisik (<em
+                                class="text-slate-300">ba’i</em>) dan cadangan stok energi riil, bukan untuk perdagangan
+                            derivatif spekulatif yang mengandung unsur riba atau perjudian.
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ===================== SECTION SARAN & REKOMENDASI ===================== -->
+        <section id="rekomendasi" class="relative py-16 sm:py-24">
+            <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+                <div class="reveal-section mb-10 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+                    <div>
+                        <span class="text-xs font-semibold uppercase tracking-widest text-amber-400">Actionable
+                            Insights</span>
+                        <h2 class="mt-2 text-2xl font-bold text-white sm:text-3xl">Saran &amp; Rekomendasi Strategis
+                        </h2>
+                    </div>
+                    <p class="max-w-md text-sm text-slate-400">
+                        Langkah taktis berdasarkan temuan pola volatilitas harga minyak mentah tahun 2026 untuk
+                        menghadapi skenario 2027+.
+                    </p>
+                </div>
+
+                <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+                    <div class="reveal-card glass-card spotlight-card spotlight-amber rounded-2xl p-6 sm:p-7">
+                        <div class="mb-4 flex items-center gap-3">
+                            <span
+                                class="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400 font-bold">
+                                01
+                            </span>
+                            <h3 class="text-lg font-bold text-white">Pemerintah &amp; Regulator</h3>
+                        </div>
+                        <ul class="space-y-3 text-xs leading-relaxed text-slate-300 sm:text-sm">
+                            <li>• Gunakan skenario <strong>moderat–konservatif</strong> saat menetapkan asumsi ICP APBN
+                                2027 mengingat volatilitas tinggi (rentang $64 – $117 di 2026).</li>
+                            <li>• Manfaatkan fitur <em>nowcasting</em> dari data EIA untuk mempercepat respons kebijakan
+                                subsidi BBM dan kompensasi energi.</li>
+                            <li>• Perkuat cadangan operasional bahan bakar untuk meredam lonjakan harga mendadak akibat
+                                geopolitik global.</li>
+                        </ul>
+                    </div>
+
+                    <div class="reveal-card glass-card spotlight-card rounded-2xl p-6 sm:p-7">
+                        <div class="mb-4 flex items-center gap-3">
+                            <span
+                                class="flex h-10 w-10 items-center justify-center rounded-xl bg-electric-400/15 text-electric-400 font-bold">
+                                02
+                            </span>
+                            <h3 class="text-lg font-bold text-white">Industri &amp; Pelaku Usaha</h3>
+                        </div>
+                        <ul class="space-y-3 text-xs leading-relaxed text-slate-300 sm:text-sm">
+                            <li>• Manfaatkan fitur <strong>Upload File &amp; Prediksi Massal</strong> untuk melakukan
+                                <em>stress-testing</em> anggaran operasional bulanan.
+                            </li>
+                            <li>• Terapkan strategi lindung nilai berbasis syariah (<em>tahawwuth al-islami</em>) dan
+                                kontrak jangka menengah berbasis komoditas riil.</li>
+                            <li>• Tingkatkan efisiensi energi dan percepat transisi bertahap ke energi terbarukan untuk
+                                mengurangi ketergantungan pada harga minyak.</li>
+                        </ul>
+                    </div>
+
+                    <div class="reveal-card glass-card spotlight-card spotlight-emerald rounded-2xl p-6 sm:p-7">
+                        <div class="mb-4 flex items-center gap-3">
+                            <span
+                                class="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 font-bold">
+                                03
+                            </span>
+                            <h3 class="text-lg font-bold text-white">Pengembangan Riset Lanjutan</h3>
+                        </div>
+                        <ul class="space-y-3 text-xs leading-relaxed text-slate-300 sm:text-sm">
+                            <li>• Perluas dataset historis menjadi <strong>minimal 3–5 tahun</strong> agar model mampu
+                                menangkap pola musiman tahunan secara akurat.</li>
+                            <li>• Uji metode <em>time-series</em> lanjutan seperti <strong>ARIMA, SARIMAX, atau
+                                    LSTM</strong> untuk dibandingkan dengan performa Linear Regression.</li>
+                            <li>• Tambahkan variabel eksternal seperti indeks dolar AS (DXY), tingkat suku bunga global,
+                                dan indeks risiko geopolitik.</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- ===================== FOOTER ===================== -->
+    <footer class="border-t border-slate-800/80 bg-navy-900/60 py-10">
+        <div
+            class="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-4 text-center sm:flex-row sm:px-6 sm:text-left lg:px-8">
+            <div>
+                <p class="text-sm font-semibold text-white">OilPriceID <span class="text-amber-400">2026</span> — Sistem
+                    Prediksi Harga Minyak Mentah</p>
+                <p class="mt-1 text-xs text-slate-400">Proyek UAS Universitas Tazkia • Sumber Data: Kepmen ESDM &amp;
+                    U.S. Energy Information Administration (EIA) 2026.</p>
+                <p class="mt-1 text-xs text-slate-400">Design by Ibnu Hajar & MuhammadWaqif Al-Ghifary.</p>
+            </div>
+            <div class="flex items-center gap-4 text-xs text-slate-400">
+                <a href="#beranda" class="transition hover:text-amber-400">Kembali ke Atas ↑</a>
+            </div>
+        </div>
+    </footer>
+
+    <!-- ===================== SCRIPT UTAMA ===================== -->
+    <script>
+        // 1. LENIS SMOOTH SCROLL + GSAP SCROLLTRIGGER
+        gsap.registerPlugin(ScrollTrigger);
+
+        const lenis = new Lenis({
+            duration: 1.2,
+            easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
+            smoothWheel: true,
+        });
+
+        lenis.on('scroll', ScrollTrigger.update);
+        gsap.ticker.add((time) => {
+            lenis.raf(time * 1000);
+        });
+        gsap.ticker.lagSmoothing(0);
+
+        document.querySelectorAll('a[href^="#"]').forEach((anchor) => {
+            anchor.addEventListener('click', function (e) {
+                const targetId = this.getAttribute('href');
+                if (targetId && targetId !== '#') {
+                    e.preventDefault();
+                    const targetEl = document.querySelector(targetId);
+                    if (targetEl) {
+                        lenis.scrollTo(targetEl, { offset: -70 });
+                    }
+                }
+            });
+        });
+
+        // 2. ANIMASI GSAP
+        window.addEventListener('DOMContentLoaded', () => {
+            gsap.from('.hero-stagger', {
+                y: 36,
+                opacity: 0,
+                duration: 0.9,
+                stagger: 0.14,
+                ease: 'power3.out',
+                clearProps: 'transform',
+            });
+
+            document.querySelectorAll('.parallax-orb').forEach((orb) => {
+                const speed = parseFloat(orb.dataset.speed || 0.2);
+                gsap.to(orb, {
+                    y: () => speed * 260,
+                    ease: 'none',
+                    scrollTrigger: {
+                        trigger: '#beranda',
+                        start: 'top top',
+                        end: 'bottom top',
+                        scrub: true,
+                    },
+                });
+            });
+
+            gsap.utils.toArray('.reveal-section').forEach((sec) => {
+                gsap.from(sec, {
+                    y: 32,
+                    opacity: 0,
+                    duration: 0.8,
+                    ease: 'power2.out',
+                    scrollTrigger: {
+                        trigger: sec,
+                        start: 'top 85%',
+                        once: true,
+                    },
+                });
+            });
+
+            gsap.utils.toArray('section').forEach((section) => {
+                const cards = section.querySelectorAll('.reveal-card');
+                if (cards.length > 0) {
+                    gsap.from(cards, {
+                        y: 34,
+                        opacity: 0,
+                        scale: 0.97,
+                        duration: 0.75,
+                        stagger: 0.1,
+                        ease: 'power2.out',
+                        clearProps: 'transform',
+                        scrollTrigger: {
+                            trigger: section,
+                            start: 'top 80%',
+                            once: true,
+                        },
+                    });
+                }
+            });
+
+            document.querySelectorAll('.kpi-counter').forEach((counter) => {
+                const target = parseFloat(counter.dataset.target);
+                const decimals = parseInt(counter.dataset.decimals || '2', 10);
+                const obj = { val: 0 };
+
+                gsap.to(obj, {
+                    val: target,
+                    duration: 1.6,
+                    ease: 'power2.out',
+                    scrollTrigger: {
+                        trigger: counter,
+                        start: 'top 88%',
+                        once: true,
+                    },
+                    onUpdate: () => {
+                        counter.textContent = obj.val.toFixed(decimals);
+                    },
+                });
+            });
+
+            document.querySelectorAll('.spotlight-card').forEach((card) => {
+                card.addEventListener('mousemove', (e) => {
+                    const rect = card.getBoundingClientRect();
+                    card.style.setProperty('--mouse-x', `${e.clientX - rect.left}px`);
+                    card.style.setProperty('--mouse-y', `${e.clientY - rect.top}px`);
+                });
+            });
+        });
+
+        // 3. DATASET 2026 & CHART.JS
+        const labelsBulan = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov'];
+        const dataDatedBrent = [66.80, 71.15, 103.89, 120.55, 107.55, 85.47, 83.41, 90.84, 116.77, 124.77, 95.12];
+        const dataICP = [64.41, 68.79, 102.26, 117.31, 106.56, 83.45, 81.68, 89.43, 112.81, 117.24, 95.11];
+        const dataEiaBrent = [66.60, 70.89, 103.13, 117.29, 107.14, 85.40, 83.76, 91.08, 114.16, 123.93, 95.66];
+        const dataSpread = dataICP.map((val, i) => Number((val - dataDatedBrent[i]).toFixed(2)));
+
+        new Chart(document.getElementById('trendChart').getContext('2d'), {
+            type: 'line',
+            data: {
+                labels: labelsBulan,
+                datasets: [
+                    {
+                        label: 'Dated Brent',
+                        data: dataDatedBrent,
+                        borderColor: '#38bdf8',
+                        backgroundColor: 'rgba(56, 189, 248, 0.12)',
+                        borderWidth: 2.5,
+                        pointRadius: 3.5,
+                        tension: 0.35,
+                        fill: false,
+                    },
+                    {
+                        label: 'ICP',
+                        data: dataICP,
+                        borderColor: '#f59e0b',
+                        backgroundColor: 'rgba(245, 158, 11, 0.12)',
+                        borderWidth: 2.5,
+                        pointRadius: 3.5,
+                        tension: 0.35,
+                        fill: true,
+                    },
+                    {
+                        label: 'EIA Brent Avg',
+                        data: dataEiaBrent,
+                        borderColor: '#94a3b8',
+                        borderDash: [5, 5],
+                        borderWidth: 2,
+                        pointRadius: 2.5,
+                        tension: 0.35,
+                        fill: false,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { labels: { color: '#cbd5e1', usePointStyle: true } },
+                    tooltip: {
+                        backgroundColor: 'rgba(7, 13, 26, 0.92)',
+                        callbacks: { label: (ctx) => ` ${ctx.dataset.label}: $${ctx.parsed.y.toFixed(2)} / barel` },
+                    },
+                },
+                scales: {
+                    x: { grid: { color: 'rgba(148, 163, 184, 0.08)' }, ticks: { color: '#94a3b8' } },
+                    y: { grid: { color: 'rgba(148, 163, 184, 0.08)' }, ticks: { color: '#94a3b8', callback: (v) => '$' + v } },
+                },
+            },
+        });
+
+        new Chart(document.getElementById('spreadChart').getContext('2d'), {
+            type: 'bar',
+            data: {
+                labels: labelsBulan,
+                datasets: [{
+                    label: 'Spread (ICP - Dated Brent)',
+                    data: dataSpread,
+                    backgroundColor: dataSpread.map((v) => (v < -3 ? 'rgba(244, 63, 94, 0.78)' : 'rgba(245, 158, 11, 0.75)')),
+                    borderRadius: 6,
+                }],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: {
+                    x: { grid: { display: false }, ticks: { color: '#94a3b8', font: { size: 11 } } },
+                    y: { grid: { color: 'rgba(148, 163, 184, 0.08)' }, ticks: { color: '#94a3b8', callback: (v) => '$' + v } },
+                },
+            },
+        });
+
+        // 4. MODEL OLS & SIMULASI INTERAKTIF
+        const AVG_ICP_2026 = dataICP.reduce((a, b) => a + b, 0) / dataICP.length;
+        const AVG_DB_2026 = dataDatedBrent.reduce((a, b) => a + b, 0) / dataDatedBrent.length;
+
+        function predictIcpFromEia(eiaBrent, eiaWti) {
+            return 0.528 * eiaBrent + 0.478 * eiaWti + 1.18;
+        }
+        function predictDatedBrentFromEia(eiaBrent) {
+            return 1.028 * eiaBrent - 2.02;
+        }
+        function predictIcpFromDatedBrent(datedBrent) {
+            return 0.916 * datedBrent + 5.66;
+        }
+
+        const inputEiaBrent = document.getElementById('inputEiaBrent');
+        const sliderEiaBrent = document.getElementById('sliderEiaBrent');
+        const inputEiaWti = document.getElementById('inputEiaWti');
+        const sliderEiaWti = document.getElementById('sliderEiaWti');
+        const inputDatedBrent = document.getElementById('inputDatedBrent');
+        const sliderDatedBrent = document.getElementById('sliderDatedBrent');
+
+        function updateSimulation() {
+            const brent = parseFloat(inputEiaBrent.value) || 0;
+            const wti = parseFloat(inputEiaWti.value) || 0;
+            const dbInput = parseFloat(inputDatedBrent.value) || 0;
+
+            const predIcpEia = predictIcpFromEia(brent, wti);
+            const predDb = predictDatedBrentFromEia(brent);
+            const predIcpDb = predictIcpFromDatedBrent(dbInput);
+
+            document.getElementById('outIcpEia').textContent = `$${predIcpEia.toFixed(2)}`;
+            document.getElementById('outDatedBrent').textContent = `$${predDb.toFixed(2)}`;
+            document.getElementById('outIcpDb').textContent = `$${predIcpDb.toFixed(2)}`;
+
+            const icpDelta = predIcpEia - AVG_ICP_2026;
+            document.getElementById('diffIcpAvg').innerHTML = `${icpDelta >= 0 ? '▲' : '▼'} <span class="${icpDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'} font-semibold">${icpDelta >= 0 ? '+' : ''}$${icpDelta.toFixed(2)}</span> dibanding rata-rata ICP 2026 ($${AVG_ICP_2026.toFixed(2)})`;
+
+            const dbDelta = predDb - AVG_DB_2026;
+            document.getElementById('diffDbAvg').innerHTML = `${dbDelta >= 0 ? '▲' : '▼'} <span class="${dbDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'} font-semibold">${dbDelta >= 0 ? '+' : ''}$${dbDelta.toFixed(2)}</span> dibanding rata-rata Dated Brent 2026 ($${AVG_DB_2026.toFixed(2)})`;
+        }
+
+        function bindPair(inputEl, sliderEl) {
+            inputEl.addEventListener('input', () => { sliderEl.value = inputEl.value; updateSimulation(); });
+            sliderEl.addEventListener('input', () => { inputEl.value = sliderEl.value; updateSimulation(); });
+        }
+        bindPair(inputEiaBrent, sliderEiaBrent);
+        bindPair(inputEiaWti, sliderEiaWti);
+        bindPair(inputDatedBrent, sliderDatedBrent);
+
+        document.getElementById('btnResetSim').addEventListener('click', () => {
+            inputEiaBrent.value = sliderEiaBrent.value = 92.52;
+            inputEiaWti.value = sliderEiaWti.value = 83.34;
+            inputDatedBrent.value = sliderDatedBrent.value = 95.12;
+            updateSimulation();
+        });
+        updateSimulation();
+
+        // 5. FITUR UPLOAD FILE CSV / EXCEL & PREDIKSI MASSAL
+        let lastPredictedRows = [];
+
+        const fileUploadInput = document.getElementById('fileUploadInput');
+        const uploadedFileName = document.getElementById('uploadedFileName');
+        const uploadAlert = document.getElementById('uploadAlert');
+        const uploadResultContainer = document.getElementById('uploadResultContainer');
+        const uploadTableHead = document.getElementById('uploadTableHead');
+        const uploadTableBody = document.getElementById('uploadTableBody');
+        const btnDownloadResult = document.getElementById('btnDownloadResult');
+
+        function showUploadAlert(msg, type = 'success') {
+            uploadAlert.classList.remove('hidden', 'border-rose-500/40', 'bg-rose-500/10', 'text-rose-300', 'border-emerald-500/40', 'bg-emerald-500/10', 'text-emerald-300');
+            if (type === 'error') {
+                uploadAlert.classList.add('border-rose-500/40', 'bg-rose-500/10', 'text-rose-300');
+            } else {
+                uploadAlert.classList.add('border-emerald-500/40', 'bg-emerald-500/10', 'text-emerald-300');
+            }
+            uploadAlert.textContent = msg;
+        }
+
+        document.getElementById('btnDownloadTemplate').addEventListener('click', () => {
+            const csvTemplate = [
+                'Bulan,Tahun,EIA_Brent_Avg,EIA_WTI_Avg,Dated_Brent',
+                'Januari,2027,88.50,80.20,',
+                'Februari,2027,92.00,84.00,',
+                'Maret,2027,97.50,89.10,'
+            ].join('\n');
+            const blob = new Blob([csvTemplate], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'template_prediksi_minyak.csv';
+            a.click();
+            URL.revokeObjectURL(url);
+        });
+
+        fileUploadInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            uploadedFileName.innerHTML = `File dipilih: <strong class="text-electric-400">${file.name}</strong>`;
+            const reader = new FileReader();
+
+            reader.onload = (evt) => {
+                try {
+                    const data = new Uint8Array(evt.target.result);
+                    const workbook = XLSX.read(data, { type: 'array' });
+                    const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+                    const rows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+
+                    if (!rows.length) {
+                        showUploadAlert('File kosong. Pastikan terdapat minimal 1 baris data.', 'error');
+                        return;
+                    }
+
+                    const cols = Object.keys(rows[0]);
+                    const hasEia = cols.includes('EIA_Brent_Avg') && cols.includes('EIA_WTI_Avg');
+                    const hasDb = cols.includes('Dated_Brent');
+
+                    if (!hasEia && !hasDb) {
+                        showUploadAlert('Kolom tidak sesuai. Gunakan kolom minimal EIA_Brent_Avg dan EIA_WTI_Avg (atau Dated_Brent).', 'error');
+                        return;
+                    }
+
+                    lastPredictedRows = rows.map((r) => {
+                        const out = { ...r };
+                        if (hasEia) {
+                            const b = parseFloat(r['EIA_Brent_Avg']);
+                            const w = parseFloat(r['EIA_WTI_Avg']);
+                            if (!isNaN(b) && !isNaN(w)) {
+                                out['Prediksi_Dated_Brent'] = Number(predictDatedBrentFromEia(b).toFixed(2));
+                                out['Prediksi_ICP'] = Number(predictIcpFromEia(b, w).toFixed(2));
+                            }
+                        }
+                        if (hasDb && r['Dated_Brent'] !== '') {
+                            const db = parseFloat(r['Dated_Brent']);
+                            if (!isNaN(db)) {
+                                out['Prediksi_ICP_dari_Dated_Brent'] = Number(predictIcpFromDatedBrent(db).toFixed(2));
+                            }
+                        }
+                        return out;
+                    });
+
+                    const outCols = Object.keys(lastPredictedRows[0]);
+                    uploadTableHead.innerHTML = '<tr>' + outCols.map((c) => `<th class="px-4 py-3 font-semibold whitespace-nowrap">${c}</th>`).join('') + '</tr>';
+                    uploadTableBody.innerHTML = lastPredictedRows.map((row) =>
+                        '<tr class="hover:bg-navy-800/50">' + outCols.map((c) => {
+                            const isPred = c.startsWith('Prediksi_');
+                            return `<td class="px-4 py-2.5 whitespace-nowrap ${isPred ? 'font-bold text-amber-400' : ''}">${row[c]}</td>`;
+                        }).join('') + '</tr>'
+                    ).join('');
+
+                    uploadResultContainer.classList.remove('hidden');
+                    btnDownloadResult.disabled = false;
+                    showUploadAlert(`Berhasil memproses ${lastPredictedRows.length} baris data dan menghitung prediksi otomatis!`);
+                } catch (err) {
+                    showUploadAlert('Gagal membaca file: ' + err.message, 'error');
+                }
+            };
+
+            reader.readAsArrayBuffer(file);
+        });
+
+        btnDownloadResult.addEventListener('click', () => {
+            if (!lastPredictedRows.length) return;
+            const ws = XLSX.utils.json_to_sheet(lastPredictedRows);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Hasil_Prediksi');
+            XLSX.writeFile(wb, 'hasil_prediksi_upload.csv', { bookType: 'csv' });
+        });
+    </script>
+</body>
+
+</html>
