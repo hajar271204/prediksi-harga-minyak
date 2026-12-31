@@ -516,11 +516,7 @@ def compute_naive_baseline(y_train: list, y_test: list) -> tuple[np.ndarray, dic
 
 
 def get_eia_api_key() -> tuple[str, str]:
-    """Ambil EIA API Key dari input sidebar, Streamlit Secrets, atau environment variable."""
-    manual_key = str(st.session_state.get("eia_api_key_input", "")).strip()
-    if manual_key:
-        return manual_key, "Sidebar Input"
-
+    """Ambil EIA API Key dari Streamlit Secrets atau environment variable."""
     try:
         secret_key = str(st.secrets.get("EIA_API_KEY", "")).strip()
         if secret_key and secret_key != "ISI_API_KEY_EIA_ANDA_DI_SINI":
@@ -1186,14 +1182,14 @@ def render_simulasi(artifact: dict) -> None:
             st.caption(
                 "Tarik rata-rata bulan terbaru langsung dari **EIA API v2**."
                 if api_key
-                else "Isi `EIA_API_KEY` di sidebar atau `.streamlit/secrets.toml` untuk mode live."
+                else "Isi `EIA_API_KEY` di `.streamlit/secrets.toml` atau Secrets Streamlit Cloud."
             )
 
         if fill_live_clicked:
             if not api_key:
                 st.warning(
-                    "API Key EIA belum diatur. Tempel API Key di sidebar (**Integrasi API EIA**) "
-                    "atau tambahkan `EIA_API_KEY` ke `.streamlit/secrets.toml`."
+                    "API Key EIA belum diatur. Tambahkan `EIA_API_KEY` di `.streamlit/secrets.toml` "
+                    "(atau menu **App Settings → Secrets** di Streamlit Cloud)."
                 )
             else:
                 try:
@@ -1590,8 +1586,7 @@ def render_data_live_eia(artifact: dict) -> None:
         st.info(
             f"**Mode Fallback Aktif (Dataset Lokal 2026):** API Key EIA belum diisi. "
             f"Daftar gratis di [eia.gov/opendata/register.php]({EIA_REGISTER_URL}), lalu masukkan ke "
-            "`.streamlit/secrets.toml` (`EIA_API_KEY = \"...\"`), menu **Secrets** di Streamlit Cloud, "
-            "atau tempel sementara di kolom **API Key EIA** pada sidebar."
+            "`.streamlit/secrets.toml` (`EIA_API_KEY = \"...\"`) atau menu **App Settings → Secrets** di Streamlit Cloud."
         )
 
     summary = summarize_eia_for_prediction(df_daily, models)
@@ -1804,19 +1799,11 @@ def main() -> None:
         )
         st.divider()
 
-        st.markdown("**Integrasi API EIA (Opsional)**")
-        st.text_input(
-            "API Key EIA",
-            type="password",
-            key="eia_api_key_input",
-            placeholder="Tempel API Key EIA...",
-            help=f"Gratis di {EIA_REGISTER_URL} atau simpan permanen di .streamlit/secrets.toml",
-        )
-        active_key, active_src = get_eia_api_key()
+        active_key, _ = get_eia_api_key()
         if active_key:
-            st.caption(f"🟢 Status: Aktif ({active_src})")
+            st.caption("🟢 Live EIA API: Aktif")
         else:
-            st.caption("⚪ Status: Mode Lokal (Fallback)")
+            st.caption("⚪ Live EIA API: Mode Lokal")
         st.divider()
 
         st.markdown(
