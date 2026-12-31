@@ -8,6 +8,7 @@ from datetime import datetime
 import io
 import os
 from pathlib import Path
+import time
 
 import joblib
 import numpy as np
@@ -555,19 +556,38 @@ def fetch_eia_spot_prices(api_key: str, frequency: str = "daily", length: int = 
         ("sort[0][direction]", "desc"),
         ("length", str(length)),
     ]
-    try:
-        resp = requests.get(EIA_API_URL, params=params, timeout=15)
-        if resp.status_code == 403:
-            raise ValueError(
-                "Akses ditolak (HTTP 403 Forbidden). Pastikan API Key EIA sudah benar "
-                "dan akun sudah diaktifkan melalui link verifikasi di email Anda."
-            )
-        resp.raise_for_status()
-    except requests.HTTPError as exc:
-        status = exc.response.status_code if exc.response is not None else "?"
-        raise RuntimeError(f"HTTP {status} saat menghubungi EIA API (API Key disembunyikan).") from None
-    except requests.RequestException:
-        raise RuntimeError("Tidak dapat terhubung ke server api.eia.gov. Periksa koneksi internet Anda.") from None
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "OilPriceID-Streamlit/1.0 (https://oilpriceid.streamlit.app)",
+    }
+    resp = None
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            resp = requests.get(EIA_API_URL, params=params, headers=headers, timeout=30)
+            if resp.status_code == 403:
+                raise ValueError(
+                    "Akses ditolak (HTTP 403 Forbidden). Pastikan API Key EIA sudah benar "
+                    "dan akun sudah diaktifkan melalui link verifikasi di email Anda."
+                )
+            resp.raise_for_status()
+            last_exc = None
+            break
+        except requests.HTTPError as exc:
+            status = exc.response.status_code if exc.response is not None else "?"
+            raise RuntimeError(f"HTTP {status} saat menghubungi EIA API (API Key disembunyikan).") from None
+        except requests.RequestException as exc:
+            last_exc = exc
+            if attempt == 0:
+                time.sleep(1.5)
+                continue
+
+    if last_exc is not None or resp is None:
+        err_kind = type(last_exc).__name__ if last_exc is not None else "NetworkError"
+        raise RuntimeError(
+            f"Tidak dapat terhubung ke server api.eia.gov (`{err_kind}`). "
+            "Coba klik lagi beberapa saat, atau gunakan mode lokal/fallback."
+        ) from None
 
     payload = resp.json()
 
@@ -1177,7 +1197,7 @@ def render_simulasi(artifact: dict) -> None:
                 )
             else:
                 try:
-                    df_live = fetch_eia_spot_prices(api_key, frequency="daily", length=200)
+                    df_live = fetch_eia_spot_prices(api_key, frequency="daily", length=80)
                     live_sum = summarize_eia_for_prediction(df_live, models)
                     eb_val = round(float(np.clip(live_sum["month_brent_avg"], 40.0, 160.0)), 2)
                     ew_val = round(float(np.clip(live_sum["month_wti_avg"], 35.0, 150.0)), 2)
